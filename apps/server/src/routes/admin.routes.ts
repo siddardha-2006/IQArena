@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import express, { Router } from 'express';
 import bcrypt from 'bcryptjs';
+import type { Types } from 'mongoose';
 import {
   STAGE_CONFIG,
   STAGES,
@@ -135,9 +136,22 @@ adminRouter.post(
   '/rooms',
   validateBody(createRoomSchema),
   asyncHandler(async (req, res) => {
-    const room = await RoomModel.create(req.body);
-    if (req.body.assignedHandlerId) {
-      await UserModel.findByIdAndUpdate(req.body.assignedHandlerId, { assignedRoomId: room._id });
+    const handlerId = req.body.assignedHandlerId || null;
+    if (handlerId) {
+      const handler = await UserModel.findOne({ _id: handlerId, role: 'HANDLER' });
+      if (!handler) throw new AppError(404, 'Handler not found');
+      if (handler.assignedRoomId) {
+        const oldRoom = await RoomModel.findById(handler.assignedRoomId).select('code name').lean();
+        throw new AppError(
+          409,
+          `Handler "${handler.username}" is already assigned to ${oldRoom?.code ?? 'another room'}. Unassign them first.`,
+          'HANDLER_ALREADY_ASSIGNED',
+        );
+      }
+    }
+    const room = await RoomModel.create({ ...req.body, assignedHandlerId: handlerId });
+    if (handlerId) {
+      await UserModel.findByIdAndUpdate(handlerId, { assignedRoomId: room._id });
     }
     await logAudit({
       actorId: req.user!._id,
@@ -156,15 +170,39 @@ adminRouter.patch(
   '/rooms/:roomId',
   validateBody(updateRoomSchema),
   asyncHandler(async (req, res) => {
-    const room = await RoomModel.findByIdAndUpdate(req.params.roomId, req.body, { new: true });
-    if (!room) throw new AppError(404, 'Room not found');
+    const existingRoom = await RoomModel.findById(req.params.roomId);
+    if (!existingRoom) throw new AppError(404, 'Room not found');
+
+    const update: Record<string, unknown> = { ...req.body };
     if (req.body.assignedHandlerId !== undefined) {
-      await UserModel.updateMany({ assignedRoomId: room._id }, { assignedRoomId: null });
-      if (req.body.assignedHandlerId) {
-        await UserModel.findByIdAndUpdate(req.body.assignedHandlerId, { assignedRoomId: room._id });
+      const nextHandlerId = req.body.assignedHandlerId || null;
+      update.assignedHandlerId = nextHandlerId;
+
+      if (nextHandlerId) {
+        const handler = await UserModel.findOne({ _id: nextHandlerId, role: 'HANDLER' });
+        if (!handler) throw new AppError(404, 'Handler not found');
+        if (handler.assignedRoomId && handler.assignedRoomId.toString() !== existingRoom._id.toString()) {
+          const oldRoom = await RoomModel.findById(handler.assignedRoomId).select('code').lean();
+          throw new AppError(
+            409,
+            `Handler "${handler.username}" is already assigned to ${oldRoom?.code ?? 'another room'}. Unassign them first.`,
+            'HANDLER_ALREADY_ASSIGNED',
+          );
+        }
+      }
+
+      // Clear any previous handler(s) pointing to this room first (keeps 1-handler-per-room invariant)
+      await UserModel.updateMany(
+        { assignedRoomId: existingRoom._id, role: 'HANDLER' },
+        { assignedRoomId: null },
+      );
+      if (nextHandlerId) {
+        await UserModel.findByIdAndUpdate(nextHandlerId, { assignedRoomId: existingRoom._id });
       }
     }
-    res.json({ room: { id: room._id.toString(), ...room.toObject() } });
+
+    const room = await RoomModel.findByIdAndUpdate(existingRoom._id, update, { new: true });
+    res.json({ room: { id: room!._id.toString(), ...room!.toObject() } });
   }),
 );
 
@@ -244,6 +282,7 @@ adminRouter.get(
         assignedRoomId: h.assignedRoomId?.toString() ?? null,
         roomCode: h.assignedRoomId ? roomMap.get(h.assignedRoomId.toString())?.code ?? null : null,
         roomName: h.assignedRoomId ? roomMap.get(h.assignedRoomId.toString())?.name ?? null : null,
+        createdAt: h.createdAt.toISOString(),
       })),
     });
   }),
@@ -253,26 +292,69 @@ adminRouter.post(
   '/handlers',
   validateBody(createHandlerSchema),
   asyncHandler(async (req, res) => {
+    const normalizedUsername = req.body.username.trim().toLowerCase();
+    const existingUser = await UserModel.findOne({ username: normalizedUsername }).select('_id').lean();
+    if (existingUser) {
+      throw new AppError(409, `Login ID "${normalizedUsername}" is already in use.`, 'USERNAME_TAKEN');
+    }
+
+    const assignedRoomId = req.body.assignedRoomId?.trim() || null;
+    let roomDoc: { _id: Types.ObjectId; code: string; name: string } | null = null;
+    if (assignedRoomId) {
+      roomDoc = await RoomModel.findById(assignedRoomId).select('_id code name').lean();
+      if (!roomDoc) throw new AppError(404, 'Selected room not found');
+
+      const occupied = await UserModel.findOne({
+        role: 'HANDLER',
+        assignedRoomId: roomDoc._id,
+      })
+        .select('username')
+        .lean();
+      if (occupied) {
+        throw new AppError(
+          409,
+          `Room ${roomDoc.code} already has handler "${occupied.username}". Only 1 handler is allowed per room.`,
+          'ROOM_HANDLER_OCCUPIED',
+        );
+      }
+    }
+
     const passwordHash = await bcrypt.hash(req.body.password, 10);
     const handler = await UserModel.create({
-      username: req.body.username.toLowerCase(),
-      displayName: req.body.displayName ?? req.body.username,
+      username: normalizedUsername,
+      displayName: req.body.displayName?.trim() || normalizedUsername,
       passwordHash,
       role: 'HANDLER',
-      assignedRoomId: req.body.assignedRoomId || null,
+      assignedRoomId: roomDoc ? roomDoc._id : null,
       isActive: true,
     });
-    if (req.body.assignedRoomId) {
-      await RoomModel.findByIdAndUpdate(req.body.assignedRoomId, {
+
+    if (roomDoc) {
+      await RoomModel.findByIdAndUpdate(roomDoc._id, {
         assignedHandlerId: handler._id,
       });
     }
+
+    await logAudit({
+      actorId: req.user!._id,
+      actorUsername: req.user!.username,
+      actorRole: 'ADMIN',
+      roomId: roomDoc?._id ?? null,
+      action: 'HANDLER_CREATED',
+      targetType: 'User',
+      targetId: handler._id.toString(),
+      metadata: { username: handler.username, roomCode: roomDoc?.code ?? null },
+    });
+
     res.status(201).json({
       handler: {
         id: handler._id.toString(),
         username: handler.username,
-        displayName: handler.displayName,
-        assignedRoomId: handler.assignedRoomId?.toString() ?? null,
+        displayName: handler.displayName ?? handler.username,
+        isActive: handler.isActive,
+        assignedRoomId: roomDoc ? roomDoc._id.toString() : null,
+        roomCode: roomDoc?.code ?? null,
+        roomName: roomDoc?.name ?? null,
       },
     });
   }),
@@ -282,26 +364,135 @@ adminRouter.patch(
   '/handlers/:userId',
   validateBody(updateHandlerSchema),
   asyncHandler(async (req, res) => {
-    const update: Record<string, unknown> = { ...req.body };
+    const existing = await UserModel.findOne({ _id: req.params.userId, role: 'HANDLER' });
+    if (!existing) throw new AppError(404, 'Handler not found');
+
+    const update: Record<string, unknown> = {};
+    if (req.body.displayName !== undefined) {
+      update.displayName = req.body.displayName.trim();
+    }
+    if (req.body.isActive !== undefined) {
+      update.isActive = req.body.isActive;
+    }
     if (req.body.password) {
       update.passwordHash = await bcrypt.hash(req.body.password, 10);
-      delete update.password;
     }
+
+    let nextRoom: { _id: Types.ObjectId; code: string; name: string } | null = null;
+    if (req.body.assignedRoomId !== undefined) {
+      const nextRoomId = req.body.assignedRoomId?.trim() || null;
+      if (nextRoomId) {
+        nextRoom = await RoomModel.findById(nextRoomId).select('_id code name').lean();
+        if (!nextRoom) throw new AppError(404, 'Selected room not found');
+
+        const occupied = await UserModel.findOne({
+          _id: { $ne: existing._id },
+          role: 'HANDLER',
+          assignedRoomId: nextRoom._id,
+        })
+          .select('username')
+          .lean();
+        if (occupied) {
+          throw new AppError(
+            409,
+            `Room ${nextRoom.code} already has handler "${occupied.username}". Only 1 handler is allowed per room.`,
+            'ROOM_HANDLER_OCCUPIED',
+          );
+        }
+        update.assignedRoomId = nextRoom._id;
+      } else {
+        update.assignedRoomId = null;
+      }
+    }
+
+    const prevRoomId = existing.assignedRoomId?.toString() ?? null;
     const handler = await UserModel.findOneAndUpdate(
-      { _id: req.params.userId, role: 'HANDLER' },
+      { _id: existing._id, role: 'HANDLER' },
       update,
       { new: true },
     );
     if (!handler) throw new AppError(404, 'Handler not found');
+
     if (req.body.assignedRoomId !== undefined) {
       await RoomModel.updateMany({ assignedHandlerId: handler._id }, { assignedHandlerId: null });
-      if (req.body.assignedRoomId) {
-        await RoomModel.findByIdAndUpdate(req.body.assignedRoomId, {
+      if (nextRoom) {
+        await RoomModel.findByIdAndUpdate(nextRoom._id, {
           assignedHandlerId: handler._id,
         });
       }
+      // Notify previous room's handler socket if reassigned/unassigned
+      const io = getIO();
+      if (io && prevRoomId && prevRoomId !== nextRoom?._id.toString()) {
+        io.to(socketRoomName.handler(prevRoomId)).emit(SOCKET_EVENTS.SESSION_SUPERSEDED, {
+          message: 'Your room assignment was updated by the Super Admin. Please sign in again.',
+        });
+      }
     }
-    res.json({ handler: { id: handler._id.toString(), username: handler.username } });
+
+    const currentRoom = handler.assignedRoomId
+      ? await RoomModel.findById(handler.assignedRoomId).select('code name').lean()
+      : null;
+
+    await logAudit({
+      actorId: req.user!._id,
+      actorUsername: req.user!.username,
+      actorRole: 'ADMIN',
+      roomId: handler.assignedRoomId ?? null,
+      action: req.body.password ? 'HANDLER_PASSWORD_RESET' : 'HANDLER_UPDATED',
+      targetType: 'User',
+      targetId: handler._id.toString(),
+      metadata: {
+        username: handler.username,
+        assignedRoomCode: currentRoom?.code ?? null,
+        passwordUpdated: Boolean(req.body.password),
+      },
+    });
+
+    res.json({
+      handler: {
+        id: handler._id.toString(),
+        username: handler.username,
+        displayName: handler.displayName ?? handler.username,
+        isActive: handler.isActive,
+        assignedRoomId: handler.assignedRoomId?.toString() ?? null,
+        roomCode: currentRoom?.code ?? null,
+        roomName: currentRoom?.name ?? null,
+      },
+    });
+  }),
+);
+
+adminRouter.delete(
+  '/handlers/:userId',
+  asyncHandler(async (req, res) => {
+    const handler = await UserModel.findOne({ _id: req.params.userId, role: 'HANDLER' });
+    if (!handler) throw new AppError(404, 'Handler not found');
+
+    const prevRoomId = handler.assignedRoomId?.toString() ?? null;
+    if (prevRoomId) {
+      const io = getIO();
+      if (io) {
+        io.to(socketRoomName.handler(prevRoomId)).emit(SOCKET_EVENTS.SESSION_SUPERSEDED, {
+          message: 'Your Event Handler account was removed by the Super Admin.',
+        });
+      }
+    }
+
+    await RoomModel.updateMany({ assignedHandlerId: handler._id }, { assignedHandlerId: null });
+    await UserModel.deleteOne({ _id: handler._id });
+
+    await logAudit({
+      actorId: req.user!._id,
+      actorUsername: req.user!.username,
+      actorRole: 'ADMIN',
+      roomId: handler.assignedRoomId ?? null,
+      action: 'HANDLER_DELETED',
+      targetType: 'User',
+      targetId: handler._id.toString(),
+      metadata: { username: handler.username, previousRoomId: prevRoomId },
+    });
+
+    res.json({ ok: true });
   }),
 );
 

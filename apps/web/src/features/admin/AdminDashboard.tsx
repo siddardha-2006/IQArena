@@ -8,6 +8,7 @@ import {
   EyeOff,
   FileText,
   Image as ImageIcon,
+  KeyRound,
   LayoutDashboard,
   ListChecks,
   Pause,
@@ -20,6 +21,7 @@ import {
   Trash2,
   Trophy,
   Upload,
+  UserCog,
   Users,
   Volume2,
   Wallet,
@@ -43,7 +45,7 @@ import { useGameStore } from '../../stores/gameStore';
 import { Badge, Button, Panel, StatCard } from '../../components/ui/Primitives';
 import { LeaderboardTable } from '../leaderboard/LeaderboardTable';
 
-type AdminTab = 'overview' | 'rooms' | 'teams' | 'questions' | 'leaderboard' | 'logs';
+type AdminTab = 'overview' | 'rooms' | 'handlers' | 'teams' | 'questions' | 'leaderboard' | 'logs';
 
 interface AdminOverview {
   stats: {
@@ -63,12 +65,23 @@ interface AdminRoomRow {
   name: string;
   code: string;
   status: string;
+  assignedHandlerId: string | null;
   assignedHandlerUsername: string | null;
   defaultWalletBalance: number;
   teamCount: number;
   onlineCount: number;
   activeSessionId: string | null;
   currentStage: Stage | null;
+}
+
+interface AdminHandlerRow {
+  id: string;
+  username: string;
+  displayName: string;
+  isActive: boolean;
+  assignedRoomId: string | null;
+  roomCode: string | null;
+  roomName: string | null;
 }
 
 interface AdminTeamRow {
@@ -111,6 +124,7 @@ export function AdminDashboard() {
   const [tab, setTab] = useState<AdminTab>('overview');
   const [overview, setOverview] = useState<AdminOverview | null>(null);
   const [rooms, setRooms] = useState<AdminRoomRow[]>([]);
+  const [handlers, setHandlers] = useState<AdminHandlerRow[]>([]);
   const [teams, setTeams] = useState<AdminTeamRow[]>([]);
   const [questions, setQuestions] = useState<AdminQuestionRow[]>([]);
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntryDTO[]>([]);
@@ -121,6 +135,14 @@ export function AdminDashboard() {
   // Forms
   const [newRoomName, setNewRoomName] = useState('');
   const [newRoomCode, setNewRoomCode] = useState('');
+  const [newRoomHandlerId, setNewRoomHandlerId] = useState('');
+  const [newHandlerName, setNewHandlerName] = useState('');
+  const [newHandlerUser, setNewHandlerUser] = useState('');
+  const [newHandlerPass, setNewHandlerPass] = useState('');
+  const [showHandlerPass, setShowHandlerPass] = useState(false);
+  const [newHandlerRoomId, setNewHandlerRoomId] = useState('');
+  const [resetPassHandlerId, setResetPassHandlerId] = useState<string | null>(null);
+  const [resetPassValue, setResetPassValue] = useState('');
   const [newTeamName, setNewTeamName] = useState('');
   const [newTeamUser, setNewTeamUser] = useState('');
   const [newTeamPass, setNewTeamPass] = useState('Team@1234');
@@ -151,15 +173,17 @@ export function AdminDashboard() {
 
   const loadAll = useCallback(async (silent = false) => {
     try {
-      const [ov, rm, tm, lb, lg] = await Promise.all([
+      const [ov, rm, hd, tm, lb, lg] = await Promise.all([
         apiFetch<AdminOverview>('/admin/overview'),
         apiFetch<{ rooms: AdminRoomRow[] }>('/admin/rooms'),
+        apiFetch<{ handlers: AdminHandlerRow[] }>('/admin/handlers'),
         apiFetch<{ teams: AdminTeamRow[] }>('/admin/teams'),
         apiFetch<{ leaderboard: LeaderboardEntryDTO[] }>('/admin/leaderboard'),
         apiFetch<{ logs: AuditRow[] }>('/admin/audit-logs'),
       ]);
       setOverview(ov);
       setRooms(rm.rooms);
+      setHandlers(hd.handlers);
       setTeams(tm.teams);
       setLeaderboard(lb.leaderboard);
       setLogs(lg.logs);
@@ -237,11 +261,105 @@ export function AdminDashboard() {
           name: newRoomName,
           code: newRoomCode,
           defaultWalletBalance: DEFAULT_GAME_RULES.defaultWalletBalance,
+          assignedHandlerId: newRoomHandlerId || null,
         }),
       });
       setNewRoomName('');
       setNewRoomCode('');
+      setNewRoomHandlerId('');
       pushToast('success', 'Room created');
+      await loadAll();
+    } catch (err) {
+      pushToast('danger', (err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleCreateHandler = async (e: FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      await apiFetch('/admin/handlers', {
+        method: 'POST',
+        body: JSON.stringify({
+          username: newHandlerUser.trim().toLowerCase(),
+          displayName: newHandlerName.trim() || undefined,
+          password: newHandlerPass,
+          assignedRoomId: newHandlerRoomId || null,
+        }),
+      });
+      setNewHandlerName('');
+      setNewHandlerUser('');
+      setNewHandlerPass('');
+      setNewHandlerRoomId('');
+      setShowHandlerPass(false);
+      pushToast('success', 'Event handler created');
+      await loadAll();
+    } catch (err) {
+      pushToast('danger', (err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleAssignHandlerRoom = async (handler: AdminHandlerRow, roomId: string) => {
+    setBusy(true);
+    try {
+      await apiFetch(`/admin/handlers/${handler.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ assignedRoomId: roomId || null }),
+      });
+      const roomLabel = roomId
+        ? rooms.find((r) => r.id === roomId)?.code ?? 'selected room'
+        : 'Unassigned';
+      pushToast('success', `${handler.username} → ${roomLabel}`);
+      await loadAll();
+    } catch (err) {
+      pushToast('danger', (err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleResetHandlerPassword = async (handler: AdminHandlerRow) => {
+    if (resetPassValue.length < 6) {
+      pushToast('warning', 'New password must be at least 6 characters.');
+      return;
+    }
+    setBusy(true);
+    try {
+      await apiFetch(`/admin/handlers/${handler.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ password: resetPassValue }),
+      });
+      setResetPassHandlerId(null);
+      setResetPassValue('');
+      pushToast('success', `Password updated for ${handler.username}`);
+    } catch (err) {
+      pushToast('danger', (err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDeleteHandler = async (handler: AdminHandlerRow) => {
+    const confirmed = window.confirm(
+      `Delete event handler "${handler.displayName}" (@${handler.username})?\n\n${
+        handler.roomCode
+          ? `Room ${handler.roomCode} will become unassigned and available for another handler.`
+          : 'Their login will be removed immediately.'
+      }`,
+    );
+    if (!confirmed) return;
+    setBusy(true);
+    try {
+      await apiFetch(`/admin/handlers/${handler.id}`, { method: 'DELETE' });
+      if (resetPassHandlerId === handler.id) {
+        setResetPassHandlerId(null);
+        setResetPassValue('');
+      }
+      pushToast('success', `Deleted handler ${handler.username}`);
       await loadAll();
     } catch (err) {
       pushToast('danger', (err as Error).message);
@@ -641,6 +759,7 @@ export function AdminDashboard() {
         {[
           { id: 'overview', label: 'Overview', icon: LayoutDashboard },
           { id: 'rooms', label: 'Rooms & Sessions', icon: Shield },
+          { id: 'handlers', label: 'Event Handlers', icon: UserCog },
           { id: 'teams', label: 'Teams & Wallets', icon: Users },
           { id: 'questions', label: 'Question Bank', icon: BookOpen },
           { id: 'leaderboard', label: 'Leaderboard', icon: Trophy },
@@ -755,6 +874,20 @@ export function AdminDashboard() {
                 placeholder="Code (e.g. ROOM-Z)"
                 className="liquid-glass-input w-40 rounded-2xl px-3.5 py-2 font-mono text-sm text-slate-900 outline-none"
               />
+              <select
+                value={newRoomHandlerId}
+                onChange={(e) => setNewRoomHandlerId(e.target.value)}
+                className="liquid-glass-input min-w-[190px] rounded-2xl px-3.5 py-2 text-sm text-slate-900 outline-none"
+              >
+                <option value="">Handler: Assign later</option>
+                {handlers
+                  .filter((h) => !h.assignedRoomId)
+                  .map((h) => (
+                    <option key={h.id} value={h.id}>
+                      {h.displayName} (@{h.username})
+                    </option>
+                  ))}
+              </select>
               <Button type="submit" disabled={busy}>
                 <Plus className="h-4 w-4" /> Create Room
               </Button>
@@ -859,6 +992,204 @@ export function AdminDashboard() {
                 )}
               </Panel>
             ))}
+          </div>
+        </div>
+      )}
+
+      {tab === 'handlers' && (
+        <div className="grid gap-6 lg:grid-cols-12">
+          <div className="lg:col-span-5">
+            <Panel
+              title="Add Event Handler"
+              subtitle="Strictly 1 handler allowed per room"
+            >
+              <form onSubmit={handleCreateHandler} className="space-y-3">
+                <input
+                  value={newHandlerName}
+                  onChange={(e) => setNewHandlerName(e.target.value)}
+                  placeholder="Display Name (e.g. Room A Host)"
+                  className="liquid-glass-input w-full rounded-2xl px-3.5 py-2 text-sm text-slate-900 outline-none"
+                />
+                <input
+                  required
+                  minLength={3}
+                  value={newHandlerUser}
+                  onChange={(e) => setNewHandlerUser(e.target.value)}
+                  placeholder="Handler Login ID (e.g. handler6)"
+                  autoComplete="off"
+                  className="liquid-glass-input w-full rounded-2xl px-3.5 py-2 font-mono text-sm text-slate-900 outline-none"
+                />
+                <div className="relative">
+                  <input
+                    required
+                    minLength={6}
+                    type={showHandlerPass ? 'text' : 'password'}
+                    value={newHandlerPass}
+                    onChange={(e) => setNewHandlerPass(e.target.value)}
+                    placeholder="Password (min 6 chars)"
+                    autoComplete="new-password"
+                    className="liquid-glass-input w-full rounded-2xl py-2 pl-3.5 pr-10 text-sm text-slate-900 outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowHandlerPass((p) => !p)}
+                    aria-label={showHandlerPass ? 'Hide password' : 'Show password'}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-lg p-1 text-slate-600 transition hover:bg-white/60 hover:text-slate-950"
+                  >
+                    {showHandlerPass ? (
+                      <EyeOff className="h-4 w-4" />
+                    ) : (
+                      <Eye className="h-4 w-4" />
+                    )}
+                  </button>
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-bold uppercase tracking-[0.12em] text-slate-700">
+                    Allocate Room (1 Handler / Room)
+                  </label>
+                  <select
+                    value={newHandlerRoomId}
+                    onChange={(e) => setNewHandlerRoomId(e.target.value)}
+                    className="liquid-glass-input w-full rounded-2xl px-3.5 py-2 text-sm text-slate-900 outline-none"
+                  >
+                    <option value="">Unassigned (allocate later)</option>
+                    {rooms.map((r) => {
+                      const takenBy = handlers.find((h) => h.assignedRoomId === r.id);
+                      return (
+                        <option key={r.id} value={r.id} disabled={Boolean(takenBy)}>
+                          {r.code} — {r.name}
+                          {takenBy ? ` (Assigned to @${takenBy.username})` : ' (Available)'}
+                        </option>
+                      );
+                    })}
+                  </select>
+                </div>
+                <Button type="submit" className="w-full" disabled={busy}>
+                  <Plus className="h-4 w-4" /> Create Handler
+                </Button>
+              </form>
+            </Panel>
+          </div>
+
+          <div className="lg:col-span-7">
+            <Panel
+              title="Registered Event Handlers"
+              subtitle={`${handlers.filter((h) => h.assignedRoomId).length} allocated • ${rooms.filter((r) => !handlers.some((h) => h.assignedRoomId === r.id)).length} room(s) unassigned`}
+            >
+              {handlers.length === 0 ? (
+                <p className="py-6 text-center text-sm text-arena-muted">
+                  No event handlers created yet.
+                </p>
+              ) : (
+                <div className="space-y-3">
+                  {handlers.map((h) => (
+                    <div
+                      key={h.id}
+                      className="rounded-2xl border border-white/75 bg-white/55 p-3.5 shadow-sm backdrop-blur-sm"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <p className="truncate font-display text-base font-bold text-slate-900">
+                              {h.displayName}
+                            </p>
+                            <Badge tone={h.assignedRoomId ? 'success' : 'warning'}>
+                              {h.roomCode ?? 'Unassigned'}
+                            </Badge>
+                          </div>
+                          <p className="font-mono text-xs text-slate-600">ID: {h.username}</p>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2">
+                          <select
+                            aria-label={`Assign room for ${h.username}`}
+                            disabled={busy}
+                            value={h.assignedRoomId ?? ''}
+                            onChange={(e) => handleAssignHandlerRoom(h, e.target.value)}
+                            className="liquid-glass-input rounded-xl px-3 py-1.5 text-xs font-semibold text-slate-900 outline-none"
+                          >
+                            <option value="">Unassigned</option>
+                            {rooms.map((r) => {
+                              const takenByOther = handlers.find(
+                                (other) => other.id !== h.id && other.assignedRoomId === r.id,
+                              );
+                              return (
+                                <option
+                                  key={r.id}
+                                  value={r.id}
+                                  disabled={Boolean(takenByOther)}
+                                >
+                                  {r.code} — {r.name}
+                                  {takenByOther ? ` (@${takenByOther.username})` : ''}
+                                </option>
+                              );
+                            })}
+                          </select>
+
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => {
+                              setResetPassHandlerId(
+                                resetPassHandlerId === h.id ? null : h.id,
+                              );
+                              setResetPassValue('');
+                            }}
+                            title={`Reset password for ${h.username}`}
+                            className="inline-flex items-center gap-1 rounded-xl border border-slate-300/90 bg-white/75 px-2.5 py-1.5 text-xs font-bold text-slate-800 transition hover:border-arena-primary hover:text-arena-primary disabled:opacity-50"
+                          >
+                            <KeyRound className="h-3.5 w-3.5" />
+                            Password
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => handleDeleteHandler(h)}
+                            title={`Delete ${h.username}`}
+                            className="inline-flex items-center gap-1 rounded-xl border border-rose-200/90 bg-rose-50/75 px-2.5 py-1.5 text-xs font-bold text-rose-700 transition hover:border-rose-500 hover:bg-rose-600 hover:text-white disabled:opacity-50"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                            Delete
+                          </button>
+                        </div>
+                      </div>
+
+                      {resetPassHandlerId === h.id && (
+                        <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-white/70 pt-3">
+                          <input
+                            type="text"
+                            minLength={6}
+                            value={resetPassValue}
+                            onChange={(e) => setResetPassValue(e.target.value)}
+                            placeholder="New password (min 6 chars)"
+                            className="liquid-glass-input flex-1 min-w-[180px] rounded-xl px-3 py-1.5 text-xs text-slate-900 outline-none"
+                          />
+                          <Button
+                            size="sm"
+                            disabled={busy}
+                            onClick={() => handleResetHandlerPassword(h)}
+                          >
+                            Save Password
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            disabled={busy}
+                            onClick={() => {
+                              setResetPassHandlerId(null);
+                              setResetPassValue('');
+                            }}
+                          >
+                            Cancel
+                          </Button>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </Panel>
           </div>
         </div>
       )}

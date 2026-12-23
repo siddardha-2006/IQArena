@@ -27,4 +27,16 @@ const userSchema = new Schema<IUser>(
   { timestamps: true },
 );
 
+// Enforce strictly at most 1 Event Handler allocated per room
+userSchema.index(
+  { assignedRoomId: 1 },
+  {
+    unique: true,
+    partialFilterExpression: {
+      role: 'HANDLER',
+      assignedRoomId: { $type: 'objectId' },
+    },
+  },
+);
+
 export const UserModel = mongoose.model<IUser>('User', userSchema);
