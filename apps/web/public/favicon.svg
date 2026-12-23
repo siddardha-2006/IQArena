@@ -1,0 +1,47 @@
+<svg width="120" height="120" viewBox="0 0 120 120" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="iqShieldDark" x1="18" y1="18" x2="102" y2="112" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1E3A8A" />
+      <stop offset="55%" stop-color="#0F172A" />
+      <stop offset="100%" stop-color="#0B1120" />
+    </linearGradient>
+    <linearGradient id="iqShieldLeft" x1="20" y1="26" x2="60" y2="108" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2563EB" />
+      <stop offset="100%" stop-color="#1D4ED8" />
+    </linearGradient>
+    <linearGradient id="iqGoldCrown" x1="36" y1="8" x2="84" y2="44" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FDE047" />
+      <stop offset="48%" stop-color="#F59E0B" />
+      <stop offset="100%" stop-color="#EA580C" />
+    </linearGradient>
+  </defs>
+
+  <path d="M60 11 L101 30 L95 79 L60 110 L25 79 L19 30 Z" fill="#FFFDF9" />
+  <path d="M60 18 L94 34 L89 75 L60 102 L31 75 L26 34 Z" fill="url(#iqShieldDark)" />
+  <path d="M60 18 L60 102 L31 75 L26 34 Z" fill="url(#iqShieldLeft)" opacity="0.92" />
+
+  <path
+    d="M60 4 L71 21 L84 14 L77 32 L43 32 L36 14 L49 21 Z"
+    fill="url(#iqGoldCrown)"
+    stroke="#FFFDF9"
+    stroke-width="2.4"
+    stroke-linejoin="round"
+  />
+
+  <g transform="translate(0, 2)">
+    <rect x="40" y="45" width="9" height="28" rx="4.5" fill="#FFFDF9" />
+    <circle cx="44.5" cy="39" r="3.6" fill="#FDE047" />
+    <circle cx="68.5" cy="58.5" r="12" stroke="#FFFDF9" stroke-width="7.5" />
+    <path d="M72 64 L84 76" stroke="#F59E0B" stroke-width="7" stroke-linecap="round" />
+    <path d="M75 67 L84 76" stroke="#FDE047" stroke-width="2.6" stroke-linecap="round" />
+  </g>
+
+  <path
+    d="M52 84 L60 79 L68 84"
+    stroke="#FDE047"
+    stroke-width="2.6"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+    opacity="0.9"
+  />
+</svg>
