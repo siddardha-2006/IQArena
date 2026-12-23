@@ -150,6 +150,7 @@ export interface TeamStateDTO {
   roomActiveAttempt: RoomSpectatorAttemptDTO | null;
   roomActiveTurn: RoomActiveTurnDTO | null;
   usedLifelinesInStage: LifelineType[];
+  lifelineUsedInCurrentStage?: boolean;
   stageSummary: {
     attempted: number;
     correct: number;

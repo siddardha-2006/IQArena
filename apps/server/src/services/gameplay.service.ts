@@ -143,6 +143,7 @@ export async function getTeamState(teamId: string): Promise<TeamStateDTO> {
       roomActiveAttempt: null,
       roomActiveTurn: null,
       usedLifelinesInStage: [],
+      lifelineUsedInCurrentStage: false,
       stageSummary: { attempted: 0, correct: 0, wrong: 0, skipped: 0, expired: 0, pending: 0 },
     };
   }
@@ -290,13 +291,14 @@ export async function getTeamState(teamId: string): Promise<TeamStateDTO> {
     }
   }
 
+  // Return ALL lifelines used by this team across the ENTIRE game session (each usable once across all rounds)
   const usedLifelines = await LifelineUsageModel.find({
     sessionId: session._id,
     teamId: team._id,
-    stage: session.currentStage,
   })
-    .select('type')
+    .select('type stage')
     .lean();
+  const lifelineUsedInCurrentStage = usedLifelines.some((u) => u.stage === session.currentStage);
 
   const stageSummary = {
     attempted: stageAttempts.length,
@@ -339,6 +341,7 @@ export async function getTeamState(teamId: string): Promise<TeamStateDTO> {
     roomActiveAttempt,
     roomActiveTurn,
     usedLifelinesInStage: usedLifelines.map((u) => u.type as LifelineType),
+    lifelineUsedInCurrentStage,
     stageSummary,
   };
 }
@@ -834,18 +837,43 @@ export async function activateLifeline(params: {
       throw new AppError(409, `${params.type} has already been used on this question`, 'LIFELINE_ALREADY_USED');
     }
 
-    // Enforce once per lifeline per stage per team policy
+    // Enforce max ONE lifeline per stage per team
     const stageUsage = await LifelineUsageModel.findOne({
       sessionId: attempt.sessionId,
       teamId: attempt.teamId,
       stage: attempt.stage,
-      type: params.type,
     }).session(mongoSession);
     if (stageUsage) {
       throw new AppError(
         409,
-        `You have already used ${params.type.replace('_', '-')} in the ${attempt.stage} stage`,
+        `Only 1 lifeline can be used per stage — you already used ${stageUsage.type.replace('_', '-')} in the ${attempt.stage.replace('_', ' ')} stage.`,
         'LIFELINE_STAGE_LIMIT',
+      );
+    }
+
+    // Enforce once per lifeline type across the ENTIRE game session (max 3 lifelines total)
+    const existingUsage = await LifelineUsageModel.findOne({
+      sessionId: attempt.sessionId,
+      teamId: attempt.teamId,
+      type: params.type,
+    }).session(mongoSession);
+    if (existingUsage) {
+      throw new AppError(
+        409,
+        `You have already used ${params.type.replace('_', '-')} — each lifeline can only be used once across the whole game.`,
+        'LIFELINE_GAME_LIMIT',
+      );
+    }
+
+    const totalUsed = await LifelineUsageModel.countDocuments({
+      sessionId: attempt.sessionId,
+      teamId: attempt.teamId,
+    }).session(mongoSession);
+    if (totalUsed >= 3) {
+      throw new AppError(
+        409,
+        'You have already used all 3 lifelines allowed for the entire game.',
+        'LIFELINE_GAME_LIMIT',
       );
     }
 

@@ -28,8 +28,11 @@ const lifelineUsageSchema = new Schema<ILifelineUsage>(
   { timestamps: { createdAt: true, updatedAt: false } },
 );
 
-// Default policy: once per lifeline per stage per team
-lifelineUsageSchema.index({ sessionId: 1, teamId: 1, stage: 1, type: 1 }, { unique: true });
+// Policy:
+// 1. Each lifeline type may be used at most once per team across the ENTIRE game (max 3 total).
+// 2. At most ONE lifeline may be used per stage per team.
+lifelineUsageSchema.index({ sessionId: 1, teamId: 1, type: 1 }, { unique: true });
+lifelineUsageSchema.index({ sessionId: 1, teamId: 1, stage: 1 }, { unique: true });
 
 export const LifelineUsageModel = mongoose.model<ILifelineUsage>(
   'LifelineUsage',

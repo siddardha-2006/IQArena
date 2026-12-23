@@ -639,7 +639,8 @@ export function TeamDashboard() {
 
                   <div className="space-y-2.5 pt-1">
                     <p className="px-1 text-xs font-extrabold uppercase tracking-widest text-slate-700">
-                      Lifelines (1 each / stage)
+                      Lifelines (3 total • {Math.max(0, 3 - teamState.usedLifelinesInStage.length)} left
+                      {teamState.lifelineUsedInCurrentStage ? ' • Stage Used' : ' • 1/stage'})
                     </p>
 
                     <Button
@@ -649,6 +650,7 @@ export function TeamDashboard() {
                         busy ||
                         activeAttempt.status !== 'ACTIVE' ||
                         session?.isPaused ||
+                        Boolean(teamState.lifelineUsedInCurrentStage) ||
                         !activeAttempt.question.lifelines.fiftyFifty ||
                         teamState.usedLifelinesInStage.includes('FIFTY_FIFTY')
                       }
@@ -661,7 +663,9 @@ export function TeamDashboard() {
                       <span className="text-[11px] text-arena-muted">
                         {teamState.usedLifelinesInStage.includes('FIFTY_FIFTY')
                           ? 'Used'
-                          : '−50% profit'}
+                          : teamState.lifelineUsedInCurrentStage
+                            ? '1/stage limit'
+                            : '−50% profit'}
                       </span>
                     </Button>
 
@@ -672,6 +676,7 @@ export function TeamDashboard() {
                         busy ||
                         activeAttempt.status !== 'ACTIVE' ||
                         session?.isPaused ||
+                        Boolean(teamState.lifelineUsedInCurrentStage) ||
                         !activeAttempt.question.lifelines.extraTime ||
                         teamState.usedLifelinesInStage.includes('EXTRA_TIME')
                       }
@@ -684,11 +689,16 @@ export function TeamDashboard() {
                       <span className="text-[11px] text-arena-muted">
                         {teamState.usedLifelinesInStage.includes('EXTRA_TIME')
                           ? 'Used'
-                          : '0–100s'}
+                          : teamState.lifelineUsedInCurrentStage
+                            ? '1/stage limit'
+                            : '0–100s'}
                       </span>
                     </Button>
 
-                    {extraTimeOpen && extraTimePreview && (
+                    {extraTimeOpen &&
+                      !teamState.lifelineUsedInCurrentStage &&
+                      !teamState.usedLifelinesInStage.includes('EXTRA_TIME') &&
+                      extraTimePreview && (
                       <div className="rounded-2xl border border-orange-200 bg-orange-50 p-3 space-y-2">
                         <div className="flex items-center justify-between text-xs">
                           <span className="text-arena-muted">Add seconds:</span>
@@ -730,6 +740,7 @@ export function TeamDashboard() {
                         busy ||
                         activeAttempt.status !== 'ACTIVE' ||
                         session?.isPaused ||
+                        Boolean(teamState.lifelineUsedInCurrentStage) ||
                         !activeAttempt.question.lifelines.skip ||
                         teamState.usedLifelinesInStage.includes('SKIP')
                       }
@@ -742,7 +753,9 @@ export function TeamDashboard() {
                       <span className="text-[11px] opacity-90">
                         {teamState.usedLifelinesInStage.includes('SKIP')
                           ? 'Used'
-                          : `Refund ${formatCredits(activeAttempt.purchaseAmount)}`}
+                          : teamState.lifelineUsedInCurrentStage
+                            ? '1/stage limit'
+                            : `Refund ${formatCredits(activeAttempt.purchaseAmount)}`}
                       </span>
                     </Button>
                   </div>
