@@ -3,7 +3,7 @@ services:
     name: iq-arena-api
     runtime: node
     plan: free
-    buildCommand: npm install && npm run build --workspace=@cdc/shared && npm run build --workspace=@cdc/server
+    buildCommand: npm install --include=dev && npm run build --workspace=@cdc/shared && npm run build --workspace=@cdc/server
     startCommand: npm run start --workspace=@cdc/server
     healthCheckPath: /api/health
     envVars:
