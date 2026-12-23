@@ -155,19 +155,54 @@ export async function getTeamState(teamId: string): Promise<TeamStateDTO> {
     initialBalance: team.initialBalanceOverride ?? room.defaultWalletBalance,
   });
 
-  const roomQuestions = await RoomQuestionModel.find({
+  // Self-heal: ensure ALL active published questions for this stage appear in roomQuestions
+  // without reshuffling existing questions (appends newly added questions at the end).
+  let roomQuestions = await RoomQuestionModel.find({
     sessionId: session._id,
     stage: session.currentStage,
   })
     .sort({ order: 1 })
     .lean();
 
-  const questionIds = roomQuestions.map((rq) => rq.questionId);
-  // Explicitly EXCLUDE answer fields on team-facing query!
-  const questions = await QuestionModel.find({ _id: { $in: questionIds } })
+  // Explicitly EXCLUDE answer fields on team-facing query and only show PUBLISHED active questions!
+  const activeStageQuestions = await QuestionModel.find({
+    stage: session.currentStage,
+    isActive: true,
+    isPublished: { $ne: false },
+  })
     .select('stage type purchaseAmount durationSeconds')
+    .sort({ createdAt: 1 })
     .lean();
-  const questionMap = new Map(questions.map((q) => [q._id.toString(), q]));
+
+  const existingIds = new Set(roomQuestions.map((rq) => rq.questionId.toString()));
+  const missingQuestions = activeStageQuestions.filter((q) => !existingIds.has(q._id.toString()));
+  if (missingQuestions.length > 0) {
+    let nextOrder = roomQuestions.length > 0 ? roomQuestions[roomQuestions.length - 1].order + 1 : 1;
+    const ops = missingQuestions.map((q) => ({
+      updateOne: {
+        filter: { sessionId: session._id, questionId: q._id },
+        update: {
+          $setOnInsert: {
+            sessionId: session._id,
+            roomId: room._id,
+            questionId: q._id,
+            stage: session.currentStage,
+            order: nextOrder++,
+          },
+        },
+        upsert: true,
+      },
+    }));
+    await RoomQuestionModel.bulkWrite(ops, { ordered: false });
+    roomQuestions = await RoomQuestionModel.find({
+      sessionId: session._id,
+      stage: session.currentStage,
+    })
+      .sort({ order: 1 })
+      .lean();
+  }
+
+  const questionMap = new Map(activeStageQuestions.map((q) => [q._id.toString(), q]));
 
   // Room-wide attempts for the current stage: once ANY team claims a question, it locks for the whole room
   const roomStageAttempts = await QuestionPurchaseModel.find({
@@ -673,6 +708,13 @@ export async function purchaseQuestion(params: {
       .session(mongoSession);
     if (!question || !question.isActive) {
       throw new AppError(404, 'Question not found', 'QUESTION_NOT_FOUND');
+    }
+    if (question.isPublished === false) {
+      throw new AppError(
+        403,
+        'This question is currently unpublished by the admin.',
+        'QUESTION_UNPUBLISHED',
+      );
     }
 
     const durationSeconds = resolveQuestionDuration(session.currentStage, question.durationSeconds);

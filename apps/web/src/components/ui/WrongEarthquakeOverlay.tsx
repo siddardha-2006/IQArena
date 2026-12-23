@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import gsap from 'gsap';
 import { AlertTriangle } from 'lucide-react';
 import { formatCredits } from '../../lib/cn';
+import { playAftershockSfx, playWrongSfx } from '../../lib/soundEffects';
 
 interface WrongEarthquakeOverlayProps {
   triggerKey: string | null;
@@ -163,6 +164,13 @@ export function WrongEarthquakeOverlay({
     }, reducedMotion ? 2400 : 4200);
     return () => window.clearTimeout(timer);
   }, [triggerKey, reducedMotion]);
+
+  // Play synchronized earthquake + word slam + buzzer + ground thud + reassembly soundscape
+  useEffect(() => {
+    if (!active || seed === 0) return;
+    playWrongSfx({ subtle: reducedMotion });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active, seed]);
 
   // Real whole-page Earthquake + Every Element Falls to Ground + Reassembles back to exact place
   useEffect(() => {
@@ -461,6 +469,7 @@ export function WrongEarthquakeOverlay({
     const onPointerDown = (e: PointerEvent) => {
       const layer = aftershockRef.current;
       if (!layer) return;
+      playAftershockSfx();
 
       const ring = document.createElement('span');
       ring.style.cssText = `

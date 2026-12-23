@@ -7,6 +7,7 @@ import {
   type Stage,
   adjustWalletSchema,
   bulkDeleteQuestionsSchema,
+  bulkPublishQuestionsSchema,
   bulkQuestionsSchema,
   createHandlerSchema,
   createQuestionSchema,
@@ -40,7 +41,11 @@ import {
 } from '../models/index.js';
 import { logAudit } from '../services/audit.service.js';
 import { getLeaderboard } from '../services/leaderboard.service.js';
-import { controlRoomSession, prepareRoomSession } from '../services/session.service.js';
+import {
+  controlRoomSession,
+  prepareRoomSession,
+  syncPublishedQuestionsToSessions,
+} from '../services/session.service.js';
 import { applyWalletMutation, ensureWallet } from '../services/wallet.service.js';
 import {
   emitHandlerSnapshot,
@@ -567,6 +572,11 @@ adminRouter.get(
     if (typeof req.query.type === 'string' && req.query.type) {
       filter.type = req.query.type;
     }
+    if (req.query.published === 'true') {
+      filter.isPublished = { $ne: false };
+    } else if (req.query.published === 'false') {
+      filter.isPublished = false;
+    }
     if (typeof req.query.search === 'string' && req.query.search.trim()) {
       filter.text = { $regex: req.query.search.trim(), $options: 'i' };
     }
@@ -602,6 +612,7 @@ adminRouter.get(
         requiresManualReview: q.requiresManualReview,
         lifelines: q.lifelines,
         isActive: q.isActive,
+        isPublished: q.isPublished !== false,
       })),
       total,
       page,
@@ -634,6 +645,14 @@ adminRouter.post(
         skip: true,
       },
     });
+    if (q.isActive && q.isPublished !== false) {
+      const touchedRooms = await syncPublishedQuestionsToSessions([
+        { _id: q._id, stage: q.stage, isActive: q.isActive, isPublished: q.isPublished },
+      ]);
+      for (const rid of touchedRooms) {
+        void emitHandlerSnapshot(rid).catch(() => {});
+      }
+    }
     res.status(201).json({ question: { id: q._id.toString(), ...q.toObject() } });
   }),
 );
@@ -648,6 +667,17 @@ adminRouter.post(
       lifelines: item.lifelines ?? { fiftyFifty: true, extraTime: true, skip: true },
     }));
     const inserted = await QuestionModel.insertMany(docs);
+    const touchedRooms = await syncPublishedQuestionsToSessions(
+      inserted.map((q) => ({
+        _id: q._id,
+        stage: q.stage,
+        isActive: q.isActive,
+        isPublished: q.isPublished,
+      })),
+    );
+    for (const rid of touchedRooms) {
+      void emitHandlerSnapshot(rid).catch(() => {});
+    }
     await logAudit({
       actorId: req.user!._id,
       actorUsername: req.user!.username,
@@ -669,7 +699,96 @@ adminRouter.patch(
       { new: true },
     ).select('+correctAnswer +acceptedAnswers +explanation');
     if (!q) throw new AppError(404, 'Question not found');
-    res.json({ question: { id: q._id.toString(), ...q.toObject() } });
+    const isNowPublished = q.isActive && q.isPublished !== false;
+    if (isNowPublished) {
+      await RoomQuestionModel.updateMany(
+        { questionId: q._id },
+        { $set: { stage: q.stage } },
+      );
+      const touchedRooms = await syncPublishedQuestionsToSessions([
+        { _id: q._id, stage: q.stage, isActive: q.isActive, isPublished: q.isPublished },
+      ]);
+      for (const rid of touchedRooms) {
+        void emitHandlerSnapshot(rid).catch(() => {});
+      }
+    } else {
+      // Unpublished or deactivated: remove unpurchased RoomQuestion entries so teams cannot see/buy it
+      const purchasedCount = await QuestionPurchaseModel.countDocuments({ questionId: q._id });
+      if (purchasedCount === 0) {
+        await RoomQuestionModel.deleteMany({ questionId: q._id });
+      }
+      const rooms = await RoomModel.find().select('_id').lean();
+      for (const r of rooms) {
+        void emitHandlerSnapshot(r._id.toString()).catch(() => {});
+      }
+    }
+    res.json({ question: { id: q._id.toString(), ...q.toObject(), isPublished: q.isPublished !== false } });
+  }),
+);
+
+adminRouter.post(
+  '/questions/bulk-publish',
+  validateBody(bulkPublishQuestionsSchema),
+  asyncHandler(async (req, res) => {
+    const { stage, questionIds, isPublished } = req.body as {
+      stage?: Stage;
+      questionIds?: string[];
+      isPublished: boolean;
+    };
+
+    const filter: Record<string, unknown> = { isActive: true };
+    if (questionIds && questionIds.length > 0) {
+      filter._id = { $in: questionIds };
+    } else if (stage) {
+      filter.stage = stage;
+    }
+
+    const targets = await QuestionModel.find(filter).select('_id stage').lean();
+    if (targets.length === 0) {
+      res.json({ ok: true, updatedCount: 0 });
+      return;
+    }
+
+    const targetIds = targets.map((t) => t._id);
+    await QuestionModel.updateMany(
+      { _id: { $in: targetIds } },
+      { $set: { isPublished } },
+    );
+
+    if (isPublished) {
+      const touchedRooms = await syncPublishedQuestionsToSessions(
+        targets.map((t) => ({ _id: t._id, stage: t.stage, isActive: true, isPublished: true })),
+      );
+      for (const rid of touchedRooms) {
+        void emitHandlerSnapshot(rid).catch(() => {});
+      }
+    } else {
+      const purchasedIds = await QuestionPurchaseModel.distinct('questionId', {
+        questionId: { $in: targetIds },
+      });
+      const purchasedSet = new Set(purchasedIds.map((id) => id.toString()));
+      const unpurchasedIds = targetIds.filter((id) => !purchasedSet.has(id.toString()));
+      if (unpurchasedIds.length > 0) {
+        await RoomQuestionModel.deleteMany({ questionId: { $in: unpurchasedIds } });
+      }
+      const rooms = await RoomModel.find().select('_id').lean();
+      for (const r of rooms) {
+        void emitHandlerSnapshot(r._id.toString()).catch(() => {});
+      }
+    }
+
+    await logAudit({
+      actorId: req.user!._id,
+      actorUsername: req.user!.username,
+      actorRole: 'ADMIN',
+      action: isPublished ? 'QUESTIONS_BULK_PUBLISHED' : 'QUESTIONS_BULK_UNPUBLISHED',
+      metadata: {
+        stage: stage ?? null,
+        count: targets.length,
+      },
+    });
+
+    res.json({ ok: true, updatedCount: targets.length });
   }),
 );
 

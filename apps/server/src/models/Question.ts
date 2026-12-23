@@ -30,6 +30,7 @@ export interface IQuestion extends Document {
   };
   version: number;
   isActive: boolean;
+  isPublished: boolean;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -56,6 +57,7 @@ const questionSchema = new Schema<IQuestion>(
     },
     version: { type: Number, default: 1 },
     isActive: { type: Boolean, default: true, index: true },
+    isPublished: { type: Boolean, default: true, index: true },
   },
   { timestamps: true },
 );

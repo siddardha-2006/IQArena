@@ -4,6 +4,8 @@ import {
   BookOpen,
   CheckCircle2,
   Download,
+  Eye,
+  EyeOff,
   FileText,
   Image as ImageIcon,
   LayoutDashboard,
@@ -93,6 +95,7 @@ interface AdminQuestionRow {
   correctAnswer: string;
   purchaseAmount: number;
   durationSeconds?: number | null;
+  isPublished?: boolean;
 }
 
 interface AuditRow {
@@ -140,7 +143,9 @@ export function AdminDashboard() {
   const [qCorrectIdx, setQCorrectIdx] = useState<number>(0);
   const [qBlankAnswer, setQBlankAnswer] = useState('');
   const [qDuration, setQDuration] = useState<string>('');
+  const [qIsPublished, setQIsPublished] = useState<boolean>(true);
   const [typeFilter, setTypeFilter] = useState<string>('');
+  const [publishFilter, setPublishFilter] = useState<string>('');
   const [deleteStageTarget, setDeleteStageTarget] = useState<Stage | ''>('');
   const [selectedQuestionIds, setSelectedQuestionIds] = useState<Set<string>>(new Set());
 
@@ -170,6 +175,7 @@ export function AdminDashboard() {
       const params = new URLSearchParams({ limit: '150' });
       if (stageFilter) params.set('stage', stageFilter);
       if (typeFilter) params.set('type', typeFilter);
+      if (publishFilter) params.set('published', publishFilter);
       const data = await apiFetch<{ questions: AdminQuestionRow[] }>(
         `/admin/questions?${params.toString()}`,
       );
@@ -177,7 +183,7 @@ export function AdminDashboard() {
     } catch (err) {
       if (!silent) pushToast('danger', (err as Error).message);
     }
-  }, [stageFilter, typeFilter, pushToast]);
+  }, [stageFilter, typeFilter, publishFilter, pushToast]);
 
   // Initial load + 5-second live data polling (keeps all tabs & leaderboard fresh)
   useEffect(() => {
@@ -371,6 +377,63 @@ export function AdminDashboard() {
     }
   };
 
+  const handleTogglePublishQuestion = async (q: AdminQuestionRow) => {
+    const nextPublished = q.isPublished === false;
+    setBusy(true);
+    try {
+      await apiFetch(`/admin/questions/${q.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ isPublished: nextPublished }),
+      });
+      pushToast(
+        'success',
+        nextPublished
+          ? 'Published — now visible to teams!'
+          : 'Unpublished — hidden from teams.',
+      );
+      await loadQuestions();
+      await loadAll(true);
+    } catch (err) {
+      pushToast('danger', (err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleBulkPublish = async (
+    isPublished: boolean,
+    mode: 'stage' | 'selected',
+  ) => {
+    const body =
+      mode === 'stage'
+        ? { stage: deleteStageTarget, isPublished }
+        : { questionIds: Array.from(selectedQuestionIds), isPublished };
+    if (mode === 'stage' && !deleteStageTarget) return;
+    if (mode === 'selected' && selectedQuestionIds.size === 0) return;
+
+    setBusy(true);
+    try {
+      const res = await apiFetch<{ ok: boolean; updatedCount: number }>(
+        '/admin/questions/bulk-publish',
+        {
+          method: 'POST',
+          body: JSON.stringify(body),
+        },
+      );
+      pushToast(
+        'success',
+        `${isPublished ? 'Published' : 'Unpublished'} ${res.updatedCount} question(s).`,
+      );
+      if (mode === 'selected') setSelectedQuestionIds(new Set());
+      await loadQuestions();
+      await loadAll(true);
+    } catch (err) {
+      pushToast('danger', (err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleDeleteQuestionsByStage = async () => {
     if (!deleteStageTarget) return;
     const count = overview?.questionsByStage[deleteStageTarget] ?? 0;
@@ -527,6 +590,7 @@ export function AdminDashboard() {
           correctAnswer,
           purchaseAmount: STAGE_CONFIG[qStage].defaultPurchaseAmount,
           durationSeconds: qDuration.trim() ? Number(qDuration) : undefined,
+          isPublished: qIsPublished,
         }),
       });
       setQText('');
@@ -537,7 +601,10 @@ export function AdminDashboard() {
       setQCorrectIdx(0);
       setQBlankAnswer('');
       setQDuration('');
-      pushToast('success', `${QUESTION_TYPE_LABELS[qType]} added to ${STAGE_CONFIG[qStage].label}`);
+      pushToast(
+        'success',
+        `${QUESTION_TYPE_LABELS[qType]} added to ${STAGE_CONFIG[qStage].label} (${qIsPublished ? 'Published' : 'Draft — Unpublished'})`,
+      );
       await loadQuestions();
       await loadAll();
     } catch (err) {
@@ -1287,6 +1354,17 @@ export function AdminDashboard() {
                     className="liquid-glass-input w-full rounded-2xl px-3 py-2 font-mono text-sm text-slate-900 outline-none"
                   />
                 </div>
+                <label className="flex cursor-pointer items-center gap-2 rounded-2xl border border-white/80 bg-white/55 px-4 py-2.5 text-xs font-bold text-slate-800 shadow-sm">
+                  <input
+                    type="checkbox"
+                    checked={qIsPublished}
+                    onChange={(e) => setQIsPublished(e.target.checked)}
+                    className="h-4 w-4 accent-emerald-600"
+                  />
+                  <span>
+                    {qIsPublished ? 'Publish to team pages now' : 'Save as Unpublished (Draft)'}
+                  </span>
+                </label>
                 <Button type="submit" size="lg" disabled={busy || uploadingAudio || !qStage}>
                   <Plus className="h-4 w-4" />
                   {qStage
@@ -1317,6 +1395,18 @@ export function AdminDashboard() {
                   ))}
                 </select>
                 <select
+                  value={publishFilter}
+                  onChange={(e) => {
+                    setPublishFilter(e.target.value);
+                    setSelectedQuestionIds(new Set());
+                  }}
+                  className="liquid-glass-pill rounded-full px-3 py-1.5 text-xs font-bold text-slate-900 outline-none"
+                >
+                  <option value="">All Statuses</option>
+                  <option value="true">Published</option>
+                  <option value="false">Unpublished</option>
+                </select>
+                <select
                   value={stageFilter}
                   onChange={(e) => {
                     setStageFilter(e.target.value);
@@ -1334,14 +1424,14 @@ export function AdminDashboard() {
               </div>
             }
           >
-            <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-rose-200/80 bg-rose-50/60 p-3 backdrop-blur-sm">
-              {/* Bulk delete by Stage */}
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/80 bg-white/45 p-3 backdrop-blur-sm">
+              {/* Bulk Stage Actions: Publish / Unpublish / Delete */}
               <div className="flex flex-wrap items-center gap-2">
-                <span className="text-xs font-bold uppercase tracking-wider text-rose-900">
-                  Bulk Delete Stage:
+                <span className="text-xs font-bold uppercase tracking-wider text-slate-800">
+                  Stage Actions:
                 </span>
                 <select
-                  aria-label="Select stage to delete all questions"
+                  aria-label="Select stage for bulk action"
                   value={deleteStageTarget}
                   onChange={(e) => setDeleteStageTarget(e.target.value as Stage | '')}
                   className="liquid-glass-pill rounded-full px-3 py-1.5 text-xs font-bold text-slate-900 outline-none"
@@ -1355,6 +1445,32 @@ export function AdminDashboard() {
                 </select>
                 <Button
                   size="sm"
+                  variant="success"
+                  disabled={
+                    busy ||
+                    !deleteStageTarget ||
+                    (overview?.questionsByStage[deleteStageTarget] ?? 0) === 0
+                  }
+                  onClick={() => handleBulkPublish(true, 'stage')}
+                >
+                  <Eye className="h-3.5 w-3.5" />
+                  Publish Stage
+                </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={
+                    busy ||
+                    !deleteStageTarget ||
+                    (overview?.questionsByStage[deleteStageTarget] ?? 0) === 0
+                  }
+                  onClick={() => handleBulkPublish(false, 'stage')}
+                >
+                  <EyeOff className="h-3.5 w-3.5" />
+                  Unpublish Stage
+                </Button>
+                <Button
+                  size="sm"
                   variant="danger"
                   disabled={
                     busy ||
@@ -1364,7 +1480,7 @@ export function AdminDashboard() {
                   onClick={handleDeleteQuestionsByStage}
                 >
                   <Trash2 className="h-3.5 w-3.5" />
-                  Delete All in Stage
+                  Delete Stage
                 </Button>
               </div>
 
@@ -1389,15 +1505,35 @@ export function AdminDashboard() {
                     : 'Select All Shown'}
                 </button>
                 {selectedQuestionIds.size > 0 && (
-                  <Button
-                    size="sm"
-                    variant="danger"
-                    disabled={busy}
-                    onClick={handleDeleteSelectedQuestions}
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                    Delete Selected ({selectedQuestionIds.size})
-                  </Button>
+                  <>
+                    <Button
+                      size="sm"
+                      variant="success"
+                      disabled={busy}
+                      onClick={() => handleBulkPublish(true, 'selected')}
+                    >
+                      <Eye className="h-3.5 w-3.5" />
+                      Publish ({selectedQuestionIds.size})
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      disabled={busy}
+                      onClick={() => handleBulkPublish(false, 'selected')}
+                    >
+                      <EyeOff className="h-3.5 w-3.5" />
+                      Unpublish ({selectedQuestionIds.size})
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="danger"
+                      disabled={busy}
+                      onClick={handleDeleteSelectedQuestions}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      Delete ({selectedQuestionIds.size})
+                    </Button>
+                  </>
                 )}
               </div>
             </div>
@@ -1440,18 +1576,50 @@ export function AdminDashboard() {
                           {q.durationSeconds}s
                         </span>
                       )}
+                      {q.isPublished === false ? (
+                        <Badge tone="warning">
+                          <EyeOff className="h-3 w-3" /> Unpublished
+                        </Badge>
+                      ) : (
+                        <Badge tone="success">
+                          <Eye className="h-3 w-3" /> Published
+                        </Badge>
+                      )}
                     </div>
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => handleDeleteQuestion(q)}
-                      title="Delete question"
-                      aria-label="Delete question"
-                      className="inline-flex items-center gap-1 rounded-xl border border-rose-200/90 bg-rose-50/80 px-2.5 py-1 text-xs font-bold text-rose-700 transition hover:border-rose-500 hover:bg-rose-600 hover:text-white disabled:opacity-50"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                      Delete
-                    </button>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => handleTogglePublishQuestion(q)}
+                        title={q.isPublished === false ? 'Publish to team pages' : 'Hide from team pages'}
+                        className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1 text-xs font-bold transition disabled:opacity-50 ${
+                          q.isPublished === false
+                            ? 'border-emerald-300 bg-emerald-50/90 text-emerald-800 hover:border-emerald-600 hover:bg-emerald-600 hover:text-white'
+                            : 'border-amber-300 bg-amber-50/90 text-amber-900 hover:border-amber-500 hover:bg-amber-500 hover:text-white'
+                        }`}
+                      >
+                        {q.isPublished === false ? (
+                          <>
+                            <Eye className="h-3.5 w-3.5" /> Publish
+                          </>
+                        ) : (
+                          <>
+                            <EyeOff className="h-3.5 w-3.5" /> Unpublish
+                          </>
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => handleDeleteQuestion(q)}
+                        title="Delete question"
+                        aria-label="Delete question"
+                        className="inline-flex items-center gap-1 rounded-xl border border-rose-200/90 bg-rose-50/80 px-2.5 py-1 text-xs font-bold text-rose-700 transition hover:border-rose-500 hover:bg-rose-600 hover:text-white disabled:opacity-50"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        Delete
+                      </button>
+                    </div>
                   </div>
                   <p className="mt-2 font-bold text-slate-900">{q.text}</p>
                   {q.imageUrl && (

@@ -13,3 +13,4 @@ playwright-report
 test-results
 apps/server/uploads/audio/*
 !apps/server/uploads/audio/sample-chime.wav
+/Coding_Club_logo_reveal_animation_ea618e78.mp4

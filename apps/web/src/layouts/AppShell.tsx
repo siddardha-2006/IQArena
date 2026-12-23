@@ -1,8 +1,9 @@
 import type { ReactNode } from 'react';
 import type { Stage } from '@cdc/shared';
-import { LogOut, Wifi, WifiOff } from 'lucide-react';
+import { LogOut, Volume2, VolumeX, Wifi, WifiOff } from 'lucide-react';
 import { useAuthStore } from '../stores/authStore';
 import { useGameStore } from '../stores/gameStore';
+import { useSfxMuted } from '../lib/soundEffects';
 import { Badge, Button } from '../components/ui/Primitives';
 import { PaperCutTeamBg } from '../components/ui/PaperCutTeamBg';
 import { PaperCutHandlerBg } from '../components/ui/PaperCutHandlerBg';
@@ -34,6 +35,7 @@ export function AppShell({
   const user = useAuthStore((s) => s.user);
   const logout = useAuthStore((s) => s.logout);
   const connected = useGameStore((s) => s.connected);
+  const [sfxMuted, toggleSfx] = useSfxMuted();
 
   const roleTone =
     user?.role === 'ADMIN' ? 'purple' : user?.role === 'HANDLER' ? 'accent' : 'primary';
@@ -118,6 +120,19 @@ export function AppShell({
 
           <div className="relative z-10 flex flex-wrap items-center gap-2">
             {headerRight}
+            <button
+              type="button"
+              onClick={toggleSfx}
+              aria-label={sfxMuted ? 'Unmute game sound effects' : 'Mute game sound effects'}
+              title={sfxMuted ? 'Sound effects muted (click to unmute)' : 'Sound effects on (click to mute)'}
+              className="liquid-glass-pill inline-flex h-8 w-8 items-center justify-center rounded-full text-slate-800 transition hover:bg-white/65"
+            >
+              {sfxMuted ? (
+                <VolumeX className="h-3.5 w-3.5 text-rose-600" />
+              ) : (
+                <Volume2 className="h-3.5 w-3.5 text-emerald-700" />
+              )}
+            </button>
             <div
               className="liquid-glass-pill hidden items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold sm:inline-flex"
               title="Real-time Socket.IO connection status"

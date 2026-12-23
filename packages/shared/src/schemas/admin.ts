@@ -131,6 +131,7 @@ const baseQuestionSchema = z.object({
   requiresManualReview: z.boolean().default(false),
   lifelines: questionLifelinesSchema.optional(),
   isActive: z.boolean().default(true),
+  isPublished: z.boolean().default(true),
 });
 
 export const createQuestionSchema = baseQuestionSchema.superRefine((val, ctx) => {
@@ -208,6 +209,21 @@ export const bulkDeleteQuestionsSchema = z
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         message: 'Provide a stage or at least one question ID to delete.',
+      });
+    }
+  });
+
+export const bulkPublishQuestionsSchema = z
+  .object({
+    stage: z.enum(STAGES).optional(),
+    questionIds: z.array(z.string().min(1)).max(500).optional(),
+    isPublished: z.boolean(),
+  })
+  .superRefine((val, ctx) => {
+    if (!val.stage && (!val.questionIds || val.questionIds.length === 0)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Provide a stage or at least one question ID.',
       });
     }
   });

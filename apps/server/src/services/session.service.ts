@@ -20,6 +20,83 @@ import {
 import { logAudit } from './audit.service.js';
 import { ensureWallet } from './wallet.service.js';
 
+/**
+ * Appends newly published active questions to all active (non-completed) room sessions
+ * WITHOUT reshuffling existing questions (`order = maxOrder + 1`).
+ */
+export async function syncPublishedQuestionsToSessions(
+  questions: Array<{
+    _id: { toString(): string };
+    stage: Stage;
+    isActive?: boolean;
+    isPublished?: boolean;
+  }>,
+): Promise<string[]> {
+  const activeNew = questions.filter((q) => q.isActive !== false && q.isPublished !== false);
+  if (activeNew.length === 0) return [];
+
+  const sessions = await GameSessionModel.find({ status: { $ne: 'COMPLETED' } })
+    .select('_id roomId')
+    .lean();
+  if (sessions.length === 0) return [];
+
+  const touchedRoomIds = new Set<string>();
+  const targetQuestionIds = activeNew.map((q) => q._id.toString());
+
+  for (const sess of sessions) {
+    const existing = await RoomQuestionModel.find({
+      sessionId: sess._id,
+      questionId: { $in: targetQuestionIds },
+    })
+      .select('questionId')
+      .lean();
+    const existingSet = new Set(existing.map((e) => e.questionId.toString()));
+    const missing = activeNew.filter((q) => !existingSet.has(q._id.toString()));
+    if (missing.length === 0) continue;
+
+    // Group missing questions by stage so each gets sequential orders after current max
+    const byStage = new Map<Stage, typeof missing>();
+    for (const q of missing) {
+      const arr = byStage.get(q.stage) ?? [];
+      arr.push(q);
+      byStage.set(q.stage, arr);
+    }
+
+    const ops: Array<Parameters<typeof RoomQuestionModel.bulkWrite>[0][number]> = [];
+    for (const [stage, list] of byStage.entries()) {
+      const last = await RoomQuestionModel.findOne({ sessionId: sess._id, stage })
+        .sort({ order: -1 })
+        .select('order')
+        .lean();
+      let nextOrder = (last?.order ?? 0) + 1;
+      for (const q of list) {
+        ops.push({
+          updateOne: {
+            filter: { sessionId: sess._id, questionId: q._id },
+            update: {
+              $setOnInsert: {
+                sessionId: sess._id,
+                roomId: sess.roomId,
+                questionId: q._id,
+                stage,
+                order: nextOrder++,
+              },
+            },
+            upsert: true,
+          },
+        });
+      }
+    }
+
+    if (ops.length > 0) {
+      await RoomQuestionModel.bulkWrite(ops, { ordered: false });
+      touchedRoomIds.add(sess.roomId.toString());
+    }
+  }
+
+  return Array.from(touchedRoomIds);
+}
+
 export async function prepareRoomSession(
   roomId: string,
   actor: { id?: string; username: string; role: Role },
@@ -56,7 +133,10 @@ export async function prepareRoomSession(
       }
     }
 
-    const activeQuestions = await QuestionModel.find({ isActive: true })
+    const activeQuestions = await QuestionModel.find({
+      isActive: true,
+      isPublished: { $ne: false },
+    })
       .select('_id stage')
       .session(mongoSession)
       .lean();

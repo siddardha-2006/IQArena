@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { LogoRevealOverlay } from './components/ui/LogoRevealOverlay';
 import { ToastStack } from './components/ui/ToastStack';
 import { AdminDashboard } from './features/admin/AdminDashboard';
 import { LoginPage } from './features/auth/LoginPage';
@@ -9,6 +10,8 @@ import { useAuthStore } from './stores/authStore';
 export function App() {
   const user = useAuthStore((s) => s.user);
   const loading = useAuthStore((s) => s.loading);
+  const justLoggedIn = useAuthStore((s) => s.justLoggedIn);
+  const clearLoginReveal = useAuthStore((s) => s.clearLoginReveal);
   const hydrate = useAuthStore((s) => s.hydrate);
 
   useEffect(() => {
@@ -34,6 +37,10 @@ export function App() {
       ) : (
         <TeamDashboard />
       )}
+      <LogoRevealOverlay
+        visible={Boolean(user && justLoggedIn)}
+        onComplete={clearLoginReveal}
+      />
       <ToastStack />
     </>
   );

@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import gsap from 'gsap';
 import { Check, Crown, Flame, Sparkles, Star, Trophy, Zap } from 'lucide-react';
 import { formatCredits } from '../../lib/cn';
+import { playCorrectBurstSfx, playCorrectSfx } from '../../lib/soundEffects';
 
 type CheerTheme = 'confetti' | 'fireworks' | 'cyber' | 'trophy';
 
@@ -105,6 +106,13 @@ export function VictoryCheerOverlay({ triggerKey, netGain, subtitle }: VictoryCh
     }, 3600);
     return () => window.clearTimeout(timer);
   }, [triggerKey, netGain, reducedMotion]);
+
+  // Play themed victory sound effect synchronized with the celebration start
+  useEffect(() => {
+    if (!active || seed === 0) return;
+    playCorrectSfx(cheer.theme, { hasCredits: netGain > 0, subtle: reducedMotion });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active, seed]);
 
   // Whole-screen GSAP choreography + interactive click bursts & 3D card tilt
   useEffect(() => {
@@ -355,6 +363,7 @@ export function VictoryCheerOverlay({ triggerKey, netGain, subtitle }: VictoryCh
 
     const onPointerDown = (e: PointerEvent) => {
       spawnBonusBurst(e.clientX, e.clientY);
+      playCorrectBurstSfx();
       if (cardRef.current) {
         gsap.fromTo(
           cardRef.current,
