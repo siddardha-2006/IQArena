@@ -6,18 +6,11 @@ import {
   type MouseEvent as ReactMouseEvent,
 } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { ArrowRight, Eye, EyeOff, KeyRound, X } from 'lucide-react';
+import { ArrowRight, Eye, EyeOff, X } from 'lucide-react';
 import { useAuthStore } from '../../stores/authStore';
 import { PaperCutCareerBg } from '../../components/ui/PaperCutCareerBg';
 import { UserReactivePaperLayer } from '../../components/ui/UserReactivePaperLayer';
 import { IqArenaLogo } from '../../components/ui/IqArenaLogo';
-
-const QUICK_ACCOUNTS = [
-  { label: 'Super Admin', user: 'admin', pass: 'Admin@1234' },
-  { label: 'Handler (Room A)', user: 'handler1', pass: 'Handler@1234' },
-  { label: 'Team 1 (Room A)', user: 'team1', pass: 'Team@1234' },
-  { label: 'Team 2 (Room A)', user: 'team2', pass: 'Team@1234' },
-];
 
 const GLASS_MORPH_SPRING = {
   type: 'spring' as const,
@@ -37,7 +30,6 @@ export function LoginPage() {
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [selectedQuickUser, setSelectedQuickUser] = useState<string | null>(null);
   const usernameRef = useRef<HTMLInputElement>(null);
   const glassRef = useRef<HTMLDivElement>(null);
 
@@ -282,10 +274,7 @@ export function LoginPage() {
                         required
                         autoComplete="username"
                         value={username}
-                        onChange={(e) => {
-                          setUsername(e.target.value);
-                          setSelectedQuickUser(null);
-                        }}
+                        onChange={(e) => setUsername(e.target.value)}
                         placeholder="Username"
                         className="liquid-glass-input w-full rounded-2xl px-4 py-2.5 text-sm font-semibold text-slate-900 placeholder-slate-600/70 outline-none transition"
                       />
@@ -309,10 +298,7 @@ export function LoginPage() {
                           required
                           autoComplete="current-password"
                           value={password}
-                          onChange={(e) => {
-                            setPassword(e.target.value);
-                            setSelectedQuickUser(null);
-                          }}
+                          onChange={(e) => setPassword(e.target.value)}
                           placeholder="Password"
                           className="liquid-glass-input w-full rounded-2xl py-2.5 pl-4 pr-11 text-sm font-semibold text-slate-900 placeholder-slate-600/70 outline-none transition"
                         />
@@ -356,45 +342,6 @@ export function LoginPage() {
                       <ArrowRight className="h-4 w-4" />
                     </motion.button>
                   </form>
-
-                  {/* Sample credentials auto-fill chips inside the evolved glass card */}
-                  <motion.div
-                    initial={{ opacity: 0, y: 10 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{ duration: 0.32, delay: 0.29, ease: FIELD_EASE }}
-                    className="mt-5 border-t border-white/55 pt-4"
-                  >
-                    <p className="mb-2 flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.16em] text-slate-900/75">
-                      <KeyRound className="h-3 w-3" />
-                      Sample Credentials
-                    </p>
-                    <div className="grid grid-cols-2 gap-2">
-                      {QUICK_ACCOUNTS.map((acc) => {
-                        const isPicked = selectedQuickUser === acc.user;
-                        return (
-                          <motion.button
-                            key={acc.user}
-                            type="button"
-                            whileHover={{ y: -1, scale: 1.02 }}
-                            whileTap={{ scale: 0.97 }}
-                            onClick={() => {
-                              setUsername(acc.user);
-                              setPassword(acc.pass);
-                              setSelectedQuickUser(acc.user);
-                            }}
-                            className={`rounded-xl border px-3 py-2 text-left text-xs backdrop-blur-sm transition ${
-                              isPicked
-                                ? 'border-arena-primary/80 bg-white/75 text-slate-950 shadow-[0_4px_12px_-4px_rgba(37,99,235,0.35)]'
-                                : 'border-white/65 bg-white/35 text-slate-900 hover:border-white hover:bg-white/60'
-                            }`}
-                          >
-                            <span className="block font-bold leading-tight">{acc.label}</span>
-                            <span className="font-mono text-[10px] text-slate-700">{acc.user}</span>
-                          </motion.button>
-                        );
-                      })}
-                    </div>
-                  </motion.div>
                 </motion.div>
               )}
             </AnimatePresence>
