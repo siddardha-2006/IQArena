@@ -1,6 +1,4 @@
 import crypto from 'node:crypto';
-import fs from 'node:fs';
-import path from 'node:path';
 import express, { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import {
@@ -8,6 +6,7 @@ import {
   STAGES,
   type Stage,
   adjustWalletSchema,
+  bulkDeleteQuestionsSchema,
   bulkQuestionsSchema,
   createHandlerSchema,
   createQuestionSchema,
@@ -21,7 +20,7 @@ import {
   updateRoomSchema,
   updateTeamSchema,
 } from '@cdc/shared';
-import { AUDIO_UPLOAD_DIR, ensureAudioUploadDir, inferAudioExtension } from '../config/uploads.js';
+import { inferAudioExtension, MIME_BY_EXT, saveAudioToGridFS } from '../config/uploads.js';
 import { requireAuth, requireRole } from '../middleware/auth.js';
 import { AppError, asyncHandler } from '../middleware/error.js';
 import { validateBody } from '../middleware/validate.js';
@@ -29,8 +28,11 @@ import {
   AnswerModel,
   AuditLogModel,
   GameSessionModel,
+  LifelineUsageModel,
   QuestionModel,
+  QuestionPurchaseModel,
   RoomModel,
+  RoomQuestionModel,
   TeamModel,
   TransactionModel,
   UserModel,
@@ -158,6 +160,66 @@ adminRouter.patch(
       }
     }
     res.json({ room: { id: room._id.toString(), ...room.toObject() } });
+  }),
+);
+
+adminRouter.delete(
+  '/rooms/:roomId',
+  asyncHandler(async (req, res) => {
+    const roomId = String(req.params.roomId);
+    const room = await RoomModel.findById(roomId);
+    if (!room) throw new AppError(404, 'Room not found');
+
+    const teams = await TeamModel.find({ roomId: room._id }).select('_id userId').lean();
+    const teamUserIds = teams.map((t) => t.userId);
+    const teamIds = teams.map((t) => t._id);
+
+    // Notify live sockets in the room before deleting
+    const io = getIO();
+    if (io) {
+      io.to(socketRoomName.room(room._id.toString())).emit(SOCKET_EVENTS.SESSION_SUPERSEDED, {
+        message: `Room ${room.name} (${room.code}) has been removed by the admin.`,
+      });
+    }
+
+    // Remove teams, team logins, sessions, room question shuffles, and live wallets.
+    // Keep append-only transactions/answers/audit logs intact per architecture rules.
+    if (teamUserIds.length > 0) {
+      await UserModel.deleteMany({ _id: { $in: teamUserIds }, role: 'TEAM' });
+    }
+    if (teamIds.length > 0) {
+      await TeamModel.deleteMany({ _id: { $in: teamIds } });
+    }
+    await UserModel.updateMany(
+      { assignedRoomId: room._id, role: 'HANDLER' },
+      { assignedRoomId: null },
+    );
+
+    const sessions = await GameSessionModel.find({ roomId: room._id }).select('_id').lean();
+    const sessionIds = sessions.map((s) => s._id);
+    if (sessionIds.length > 0) {
+      await RoomQuestionModel.deleteMany({ sessionId: { $in: sessionIds } });
+      await WalletModel.deleteMany({ sessionId: { $in: sessionIds } });
+      await GameSessionModel.deleteMany({ _id: { $in: sessionIds } });
+    }
+
+    await RoomModel.deleteOne({ _id: room._id });
+
+    await logAudit({
+      actorId: req.user!._id,
+      actorUsername: req.user!.username,
+      actorRole: 'ADMIN',
+      action: 'ROOM_DELETED',
+      targetType: 'Room',
+      targetId: roomId,
+      metadata: { name: room.name, code: room.code, deletedTeamsCount: teams.length },
+    });
+
+    if (io) {
+      await emitLeaderboardUpdate(roomId);
+    }
+
+    res.json({ ok: true, deletedTeamsCount: teams.length });
   }),
 );
 
@@ -356,6 +418,54 @@ adminRouter.patch(
   }),
 );
 
+adminRouter.delete(
+  '/teams/:teamId',
+  asyncHandler(async (req, res) => {
+    const teamId = String(req.params.teamId);
+    const team = await TeamModel.findById(teamId);
+    if (!team) throw new AppError(404, 'Team not found');
+
+    const roomId = team.roomId.toString();
+
+    const io = getIO();
+    if (io) {
+      io.to(socketRoomName.team(roomId, team._id.toString())).emit(
+        SOCKET_EVENTS.SESSION_SUPERSEDED,
+        { message: `Team ${team.name} has been removed by the admin.` },
+      );
+    }
+
+    // Clear selectedTeamId if this team currently held the handler's turn
+    await GameSessionModel.updateMany(
+      { selectedTeamId: team._id },
+      { $set: { selectedTeamId: null }, $inc: { turnVersion: 1 } },
+    );
+
+    // Delete live wallet, team login, and team doc; preserve append-only transactions ledger
+    await WalletModel.deleteMany({ teamId: team._id });
+    await UserModel.deleteOne({ _id: team.userId, role: 'TEAM' });
+    await TeamModel.deleteOne({ _id: team._id });
+
+    await logAudit({
+      actorId: req.user!._id,
+      actorUsername: req.user!.username,
+      actorRole: 'ADMIN',
+      roomId: team.roomId,
+      action: 'TEAM_DELETED',
+      targetType: 'Team',
+      targetId: teamId,
+      metadata: { name: team.name },
+    });
+
+    if (io) {
+      await emitHandlerSnapshot(roomId);
+      await emitLeaderboardUpdate(roomId);
+    }
+
+    res.json({ ok: true });
+  }),
+);
+
 // Wallet Adjustment (Compensating ledger entry)
 adminRouter.post(
   '/wallets/adjust',
@@ -412,7 +522,7 @@ adminRouter.post(
   }),
 );
 
-// Audio file upload (Super Admin only — supports any audio/* file up to 25 MB)
+// Audio file upload (Super Admin only — stored permanently in MongoDB GridFS, up to 25 MB)
 adminRouter.post(
   '/uploads/audio',
   express.raw({ type: ['audio/*', 'application/octet-stream'], limit: '25mb' }),
@@ -421,19 +531,27 @@ adminRouter.post(
     if (!Buffer.isBuffer(buffer) || buffer.length === 0) {
       throw new AppError(400, 'Please select a valid audio file.', 'EMPTY_AUDIO');
     }
-    ensureAudioUploadDir();
     const rawName = String(req.headers['x-file-name'] ?? 'audio.mp3');
-    const contentType = String(req.headers['content-type'] ?? 'audio/mpeg');
-    const ext = inferAudioExtension(rawName, contentType);
+    const headerContentType = String(req.headers['content-type'] ?? '').split(';')[0].trim().toLowerCase();
+    const ext = inferAudioExtension(rawName, headerContentType);
+    const contentType = headerContentType.startsWith('audio/')
+      ? headerContentType
+      : (MIME_BY_EXT[ext] ?? 'audio/mpeg');
     const filename = `${Date.now()}-${crypto.randomBytes(6).toString('hex')}${ext}`;
-    const dest = path.join(AUDIO_UPLOAD_DIR, filename);
-    fs.writeFileSync(dest, buffer);
 
-    res.status(201).json({
-      audioUrl: `/api/uploads/audio/${filename}`,
+    const saved = await saveAudioToGridFS({
+      buffer,
       filename,
       originalName: rawName,
-      size: buffer.length,
+      contentType,
+    });
+
+    res.status(201).json({
+      audioUrl: `/api/uploads/audio/${saved.filename}`,
+      filename: saved.filename,
+      originalName: rawName,
+      size: saved.size,
+      storage: 'gridfs',
     });
   }),
 );
@@ -555,12 +673,157 @@ adminRouter.patch(
   }),
 );
 
+adminRouter.post(
+  '/questions/bulk-delete',
+  validateBody(bulkDeleteQuestionsSchema),
+  asyncHandler(async (req, res) => {
+    const { stage, questionIds } = req.body as { stage?: Stage; questionIds?: string[] };
+
+    const filter: Record<string, unknown> = { isActive: true };
+    if (questionIds && questionIds.length > 0) {
+      filter._id = { $in: questionIds };
+    } else if (stage) {
+      filter.stage = stage;
+    }
+
+    const targets = await QuestionModel.find(filter).select('_id stage').lean();
+    if (targets.length === 0) {
+      res.json({ ok: true, deletedCount: 0 });
+      return;
+    }
+
+    const targetIds = targets.map((t) => t._id);
+    const result = await QuestionModel.updateMany(
+      { _id: { $in: targetIds } },
+      { $set: { isActive: false } },
+    );
+
+    // Clean up unpurchased RoomQuestion entries referencing these deleted questions
+    const purchasedIds = await QuestionPurchaseModel.distinct('questionId', {
+      questionId: { $in: targetIds },
+    });
+    const purchasedSet = new Set(purchasedIds.map((id) => id.toString()));
+    const unpurchasedIds = targetIds.filter((id) => !purchasedSet.has(id.toString()));
+    if (unpurchasedIds.length > 0) {
+      await RoomQuestionModel.deleteMany({ questionId: { $in: unpurchasedIds } });
+    }
+
+    await logAudit({
+      actorId: req.user!._id,
+      actorUsername: req.user!.username,
+      actorRole: 'ADMIN',
+      action: 'QUESTIONS_BULK_DELETED',
+      metadata: {
+        stage: stage ?? null,
+        requestedIdsCount: questionIds?.length ?? 0,
+        deletedCount: result.modifiedCount,
+      },
+    });
+
+    res.json({ ok: true, deletedCount: result.modifiedCount });
+  }),
+);
+
 adminRouter.delete(
   '/questions/:id',
   asyncHandler(async (req, res) => {
-    const q = await QuestionModel.findByIdAndUpdate(req.params.id, { isActive: false }, { new: true });
+    const q = await QuestionModel.findByIdAndUpdate(
+      String(req.params.id),
+      { isActive: false },
+      { new: true },
+    );
     if (!q) throw new AppError(404, 'Question not found');
+
+    const purchasedCount = await QuestionPurchaseModel.countDocuments({ questionId: q._id });
+    if (purchasedCount === 0) {
+      await RoomQuestionModel.deleteMany({ questionId: q._id });
+    }
+
+    await logAudit({
+      actorId: req.user!._id,
+      actorUsername: req.user!.username,
+      actorRole: 'ADMIN',
+      action: 'QUESTION_DELETED',
+      targetType: 'Question',
+      targetId: q._id.toString(),
+      metadata: { stage: q.stage, type: q.type },
+    });
+
     res.json({ ok: true });
+  }),
+);
+
+// Full Game Reset — restores all rooms, wallets, turns, attempts, and leaderboards to initial pre-game state
+// while preserving Admin, Handlers, Rooms, Teams (logos/backgrounds), and the Question Bank.
+adminRouter.post(
+  '/game/reset',
+  asyncHandler(async (req, res) => {
+    const rooms = await RoomModel.find().select('_id name code').lean();
+
+    // 1. Wipe all transient gameplay state across every room
+    await Promise.all([
+      AnswerModel.deleteMany({}),
+      LifelineUsageModel.deleteMany({}),
+      QuestionPurchaseModel.deleteMany({}),
+      RoomQuestionModel.deleteMany({}),
+      WalletModel.deleteMany({}),
+      TransactionModel.deleteMany({}),
+      GameSessionModel.deleteMany({}),
+    ]);
+
+    // 2. Reset every room back to clean CREATED state before re-preparing
+    await RoomModel.updateMany(
+      {},
+      { $set: { status: 'CREATED', activeGameSessionId: null } },
+    );
+
+    // 3. Re-prepare fresh READY sessions (with 100,000 wallets & shuffled questions) if bank is non-empty
+    const activeQuestionsCount = await QuestionModel.countDocuments({ isActive: true });
+    let preparedRooms = 0;
+    const actor = {
+      id: req.user!._id.toString(),
+      username: req.user!.username,
+      role: 'ADMIN' as const,
+    };
+
+    const io = getIO();
+    for (const r of rooms) {
+      const rid = r._id.toString();
+      if (activeQuestionsCount > 0) {
+        const result = await prepareRoomSession(rid, actor);
+        preparedRooms += 1;
+        await emitRoomStatus(rid, result.session.status, result.session.currentStage);
+      } else {
+        await emitRoomStatus(rid, 'CREATED', 'EASY');
+      }
+      if (io) {
+        io.to(socketRoomName.room(rid)).emit(SOCKET_EVENTS.ROOM_TURN, {
+          activeTurn: null,
+          serverTime: new Date().toISOString(),
+        });
+      }
+      await emitHandlerSnapshot(rid);
+      await emitLeaderboardUpdate(rid);
+    }
+
+    await logAudit({
+      actorId: req.user!._id,
+      actorUsername: req.user!.username,
+      actorRole: 'ADMIN',
+      action: 'GAME_RESET_ALL',
+      metadata: {
+        roomsCount: rooms.length,
+        preparedRooms,
+        activeQuestionsCount,
+      },
+    });
+
+    res.json({
+      ok: true,
+      roomsReset: rooms.length,
+      preparedRooms,
+      activeQuestionsCount,
+    });
   }),
 );
 

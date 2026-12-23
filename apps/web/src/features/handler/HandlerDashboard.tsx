@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   CheckCircle2,
@@ -122,7 +122,7 @@ function ArenaTeamCard({
       }
       className={cn(
         fixedBoxClass,
-        'relative flex flex-col justify-between transition-[transform,box-shadow,border-color,background-color] duration-200 ease-out focus:outline-none focus:ring-2 focus:ring-blue-500',
+        'relative flex flex-col justify-between transform-gpu will-change-transform transition-[transform,box-shadow,border-color,background-color] duration-150 ease-out focus:outline-none focus:ring-2 focus:ring-blue-500',
         reactionClass,
         isAnswering
           ? 'z-20 scale-[1.05] cursor-default border-blue-900 bg-[#1D4ED8] shadow-[0_12px_28px_-4px_rgba(29,78,216,0.55)] ring-4 ring-blue-300/80'
@@ -168,9 +168,13 @@ function ArenaTeamCard({
         </span>
       )}
 
-      {isGlowing && (
-        <span className="pointer-events-none absolute -inset-0.5 rounded-xl border-2 border-white/75 animate-pulse" />
-      )}
+      <span
+        aria-hidden="true"
+        className={cn(
+          'pointer-events-none absolute -inset-0.5 rounded-xl border-2 border-white/75 transition-opacity duration-150',
+          isGlowing ? 'opacity-100 animate-pulse' : 'opacity-0',
+        )}
+      />
 
       {/* Random small post-answer floating reaction pill */}
       {!isGlowing && reaction && (
@@ -328,15 +332,50 @@ export function HandlerDashboard() {
     loss: number;
   } | null>(null);
   const [cardReaction, setCardReaction] = useState<CardReaction | null>(null);
+  const selectSeqRef = useRef(0);
+  const inFlightClicksRef = useRef(0);
+  const latestTurnVersionRef = useRef(0);
+  const optimisticTeamIdRef = useRef<string | null>(null);
+
+  const applyHandlerState = useCallback(
+    (incoming: HandlerRoomDTO) => {
+      if (!incoming.session) {
+        setHandlerState(incoming);
+        return;
+      }
+
+      const incomingVer = incoming.session.turnVersion ?? 0;
+      const keepLocalSelection =
+        incoming.activeAttempts.length === 0 &&
+        (inFlightClicksRef.current > 0 || incomingVer < latestTurnVersionRef.current);
+
+      if (keepLocalSelection) {
+        // NEVER overwrite selectedTeamId with an in-flight or older-version snapshot (fixes A -> B -> A flicker!)
+        setHandlerState({
+          ...incoming,
+          session: {
+            ...incoming.session,
+            selectedTeamId: optimisticTeamIdRef.current,
+          },
+        });
+        return;
+      }
+
+      latestTurnVersionRef.current = Math.max(latestTurnVersionRef.current, incomingVer);
+      optimisticTeamIdRef.current = incoming.session.selectedTeamId ?? null;
+      setHandlerState(incoming);
+    },
+    [setHandlerState],
+  );
 
   const loadRoom = useCallback(async (silent = false) => {
     try {
       const data = await apiFetch<HandlerRoomDTO>('/handler/room');
-      setHandlerState(data);
+      applyHandlerState(data);
     } catch (err) {
       if (!silent) pushToast('danger', (err as Error).message);
     }
-  }, [setHandlerState, pushToast]);
+  }, [applyHandlerState, pushToast]);
 
   // 5-second background sync alongside real-time Socket.IO events (keeps Handler reactive instantaneously)
   useEffect(() => {
@@ -352,7 +391,7 @@ export function HandlerDashboard() {
     const socket = connectSocket();
     const onConnect = () => setConnected(true);
     const onDisconnect = () => setConnected(false);
-    const onRoomState = (state: HandlerRoomDTO) => setHandlerState(state);
+    const onRoomState = (state: HandlerRoomDTO) => applyHandlerState(state);
     const triggerCardReaction = (teamId: string, outcome: 'CORRECT' | 'WRONG', key: string, delayMs: number) => {
       const style = Math.floor(Math.random() * 3) as 0 | 1 | 2;
       const pool = outcome === 'CORRECT' ? WIN_LABELS : LOSE_LABELS;
@@ -409,7 +448,7 @@ export function HandlerDashboard() {
       socket.off(SOCKET_EVENTS.ROOM_STATE, onRoomState);
       socket.off(SOCKET_EVENTS.ANSWER_EVALUATED, onAnswerEvaluated);
     };
-  }, [loadRoom, setConnected, setHandlerState]);
+  }, [loadRoom, setConnected, applyHandlerState]);
 
   const sendControl = async (
     action: 'START' | 'PAUSE' | 'RESUME' | 'END' | 'SET_STAGE',
@@ -447,33 +486,58 @@ export function HandlerDashboard() {
   };
 
   const handleSelectTeam = async (teamId: string | null) => {
-    if (!handlerState?.session) {
+    const current = useGameStore.getState().handlerState;
+    if (!current?.session) {
       pushToast('warning', 'Start or prepare the room session first.');
       return;
     }
-    if (handlerState.activeAttempts.length > 0) {
+    if (current.activeAttempts.length > 0) {
       pushToast('warning', 'Wait for the current team to finish their question.');
       return;
     }
-    const nextTeamId =
-      teamId && handlerState.session.selectedTeamId === teamId ? null : teamId;
-    setBusy(true);
+
+    const prevSelectedTeamId = current.session.selectedTeamId ?? null;
+    const nextTeamId = teamId && prevSelectedTeamId === teamId ? null : teamId;
+    const seq = ++selectSeqRef.current;
+
+    // 1. Instant optimistic UI update locked until ALL in-flight clicks settle
+    inFlightClicksRef.current += 1;
+    optimisticTeamIdRef.current = nextTeamId;
+    setHandlerState({
+      ...current,
+      session: {
+        ...current.session,
+        selectedTeamId: nextTeamId,
+      },
+    });
+
     try {
-      await apiFetch('/handler/turn/select-team', {
+      // 2. Persist on server (FIFO-queued per room, returns monotonic turnVersion)
+      const res = await apiFetch<{ turnVersion?: number }>('/handler/turn/select-team', {
         method: 'POST',
         body: JSON.stringify({ teamId: nextTeamId }),
       });
-      if (nextTeamId) {
-        const t = handlerState.teams.find((x) => x.id === nextTeamId);
-        pushToast('success', `${t?.name ?? 'Team'} can now buy 1 question!`);
-      } else {
-        pushToast('info', 'Turn cleared — choose any team card.');
+      if (typeof res.turnVersion === 'number' && res.turnVersion > latestTurnVersionRef.current) {
+        latestTurnVersionRef.current = res.turnVersion;
       }
-      await loadRoom();
     } catch (err) {
-      pushToast('danger', (err as Error).message);
+      // Roll back cleanly only if this is still the latest selection click
+      if (seq === selectSeqRef.current) {
+        optimisticTeamIdRef.current = prevSelectedTeamId;
+        const latest = useGameStore.getState().handlerState;
+        if (latest?.session) {
+          setHandlerState({
+            ...latest,
+            session: {
+              ...latest.session,
+              selectedTeamId: prevSelectedTeamId,
+            },
+          });
+        }
+        pushToast('danger', (err as Error).message);
+      }
     } finally {
-      setBusy(false);
+      inFlightClicksRef.current = Math.max(0, inFlightClicksRef.current - 1);
     }
   };
 

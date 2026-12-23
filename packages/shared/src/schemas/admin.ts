@@ -198,6 +198,20 @@ export const bulkQuestionsSchema = z.object({
   questions: z.array(createQuestionSchema).min(1).max(200),
 });
 
+export const bulkDeleteQuestionsSchema = z
+  .object({
+    stage: z.enum(STAGES).optional(),
+    questionIds: z.array(z.string().min(1)).max(500).optional(),
+  })
+  .superRefine((val, ctx) => {
+    if (!val.stage && (!val.questionIds || val.questionIds.length === 0)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Provide a stage or at least one question ID to delete.',
+      });
+    }
+  });
+
 export const sessionControlSchema = z.object({
   action: z.enum(['START', 'PAUSE', 'RESUME', 'END', 'SET_STAGE']),
   stage: z.enum(STAGES).optional(),

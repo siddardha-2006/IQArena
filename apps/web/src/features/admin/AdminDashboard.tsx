@@ -12,8 +12,10 @@ import {
   Play,
   Plus,
   RefreshCw,
+  RotateCcw,
   Shield,
   Square,
+  Trash2,
   Trophy,
   Upload,
   Users,
@@ -139,6 +141,8 @@ export function AdminDashboard() {
   const [qBlankAnswer, setQBlankAnswer] = useState('');
   const [qDuration, setQDuration] = useState<string>('');
   const [typeFilter, setTypeFilter] = useState<string>('');
+  const [deleteStageTarget, setDeleteStageTarget] = useState<Stage | ''>('');
+  const [selectedQuestionIds, setSelectedQuestionIds] = useState<Set<string>>(new Set());
 
   const loadAll = useCallback(async (silent = false) => {
     try {
@@ -261,6 +265,161 @@ export function AdminDashboard() {
       setNewTeamBg('');
       pushToast('success', 'Team account created');
       await loadAll();
+    } catch (err) {
+      pushToast('danger', (err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleResetGame = async () => {
+    const typed = window.prompt(
+      '⚠️ RESET ENTIRE GAME?\n\nThis will restore ALL rooms back to initial pre-game state:\n• Clear all answers, purchases, lifelines, submissions, and wallets\n• Restore every team balance back to its initial deposit (100,000)\n• Re-shuffle questions and move all teams back to the Waiting Room\n\nRooms, Teams (logos/backgrounds), Handlers, Admin, and Question Bank will stay SAFE.\n\nType RESET to confirm:',
+    );
+    if (typed !== 'RESET') {
+      if (typed !== null) {
+        pushToast('warning', 'Reset cancelled — you must type RESET in capitals to confirm.');
+      }
+      return;
+    }
+
+    setBusy(true);
+    try {
+      const res = await apiFetch<{
+        ok: boolean;
+        roomsReset: number;
+        preparedRooms: number;
+        activeQuestionsCount: number;
+      }>('/admin/game/reset', { method: 'POST' });
+      setSelectedQuestionIds(new Set());
+      pushToast(
+        'success',
+        res.preparedRooms > 0
+          ? `Game reset complete — ${res.preparedRooms} room(s) restored to initial READY state.`
+          : `Game reset complete — ${res.roomsReset} room(s) cleared (no active questions to shuffle).`,
+      );
+      await loadAll();
+    } catch (err) {
+      pushToast('danger', (err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDeleteRoom = async (room: AdminRoomRow) => {
+    const confirmed = window.confirm(
+      `Delete room "${room.name}" (${room.code}) and its ${room.teamCount} team(s)?\n\nAssigned event handlers will be unassigned (not deleted). This cannot be undone.`,
+    );
+    if (!confirmed) return;
+    setBusy(true);
+    try {
+      const res = await apiFetch<{ ok: boolean; deletedTeamsCount: number }>(
+        `/admin/rooms/${room.id}`,
+        { method: 'DELETE' },
+      );
+      if (newTeamRoom === room.id) setNewTeamRoom('');
+      pushToast(
+        'success',
+        `Deleted ${room.name} (${res.deletedTeamsCount} team(s) removed)`,
+      );
+      await loadAll();
+    } catch (err) {
+      pushToast('danger', (err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDeleteTeam = async (team: AdminTeamRow) => {
+    const confirmed = window.confirm(
+      `Delete team "${team.name}" (${team.username})?\n\nTheir login will be removed immediately and they will disappear from the leaderboard.`,
+    );
+    if (!confirmed) return;
+    setBusy(true);
+    try {
+      await apiFetch(`/admin/teams/${team.id}`, { method: 'DELETE' });
+      if (adjustTeamId === team.id) setAdjustTeamId('');
+      pushToast('success', `Deleted team ${team.name}`);
+      await loadAll();
+    } catch (err) {
+      pushToast('danger', (err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDeleteQuestion = async (q: AdminQuestionRow) => {
+    const confirmed = window.confirm(
+      `Delete this ${STAGE_CONFIG[q.stage].label} question?\n\n"${q.text.slice(0, 100)}"`,
+    );
+    if (!confirmed) return;
+    setBusy(true);
+    try {
+      await apiFetch(`/admin/questions/${q.id}`, { method: 'DELETE' });
+      setSelectedQuestionIds((prev) => {
+        const next = new Set(prev);
+        next.delete(q.id);
+        return next;
+      });
+      pushToast('success', 'Question deleted');
+      await loadQuestions();
+      await loadAll(true);
+    } catch (err) {
+      pushToast('danger', (err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDeleteQuestionsByStage = async () => {
+    if (!deleteStageTarget) return;
+    const count = overview?.questionsByStage[deleteStageTarget] ?? 0;
+    const stageLabel = STAGE_CONFIG[deleteStageTarget].label;
+    const confirmed = window.confirm(
+      `Delete ALL ${count} active question(s) in the ${stageLabel} stage?\n\nThis will remove them from the question bank immediately.`,
+    );
+    if (!confirmed) return;
+    setBusy(true);
+    try {
+      const res = await apiFetch<{ ok: boolean; deletedCount: number }>(
+        '/admin/questions/bulk-delete',
+        {
+          method: 'POST',
+          body: JSON.stringify({ stage: deleteStageTarget }),
+        },
+      );
+      setSelectedQuestionIds(new Set());
+      setDeleteStageTarget('');
+      pushToast('success', `Deleted ${res.deletedCount} question(s) from ${stageLabel}`);
+      await loadQuestions();
+      await loadAll(true);
+    } catch (err) {
+      pushToast('danger', (err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDeleteSelectedQuestions = async () => {
+    const ids = Array.from(selectedQuestionIds);
+    if (ids.length === 0) return;
+    const confirmed = window.confirm(
+      `Delete ${ids.length} selected question(s) from the question bank?`,
+    );
+    if (!confirmed) return;
+    setBusy(true);
+    try {
+      const res = await apiFetch<{ ok: boolean; deletedCount: number }>(
+        '/admin/questions/bulk-delete',
+        {
+          method: 'POST',
+          body: JSON.stringify({ questionIds: ids }),
+        },
+      );
+      setSelectedQuestionIds(new Set());
+      pushToast('success', `Deleted ${res.deletedCount} selected question(s)`);
+      await loadQuestions();
+      await loadAll(true);
     } catch (err) {
       pushToast('danger', (err as Error).message);
     } finally {
@@ -394,9 +553,20 @@ export function AdminDashboard() {
       subtitle="Career Development Club • Multi-Room Control Center"
       background={tab === 'leaderboard' ? 'leaderboard' : 'default'}
       headerRight={
-        <Button variant="secondary" size="sm" onClick={() => loadAll()}>
-          <RefreshCw className="h-3.5 w-3.5" /> Refresh
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="danger"
+            size="sm"
+            disabled={busy}
+            onClick={handleResetGame}
+            title="Reset all rooms, wallets, turns, and submissions back to initial pre-game state"
+          >
+            <RotateCcw className="h-3.5 w-3.5" /> Reset Game
+          </Button>
+          <Button variant="secondary" size="sm" onClick={() => loadAll()}>
+            <RefreshCw className="h-3.5 w-3.5" /> Refresh
+          </Button>
+        </div>
       }
     >
       {/* Navigation Pills */}
@@ -474,6 +644,28 @@ export function AdminDashboard() {
 
           <Panel title="Overall Leaderboard (All Rooms)">
             <LeaderboardTable entries={leaderboard.slice(0, 10)} showRoom />
+          </Panel>
+
+          <Panel
+            title="Emergency Game Reset"
+            subtitle="Restores the database back to its exact initial pre-game state if anything goes wrong"
+            className="border-rose-300/80"
+            action={
+              <Button variant="danger" size="sm" disabled={busy} onClick={handleResetGame}>
+                <RotateCcw className="h-3.5 w-3.5" /> Reset Game
+              </Button>
+            }
+          >
+            <p className="text-xs font-medium leading-relaxed text-slate-700">
+              Clears all gameplay history (answers, active turns, question claims, lifelines,
+              submissions, and transactions), resets every team&apos;s wallet back to{' '}
+              <span className="font-mono font-bold text-slate-900">
+                {formatCredits(DEFAULT_GAME_RULES.defaultWalletBalance)}
+              </span>
+              , re-shuffles questions, and returns all teams to the Waiting Room. Your{' '}
+              <strong>Rooms, Teams, Handlers, Admin account, and Question Bank</strong> remain
+              untouched. Requires typing <span className="font-mono font-bold text-rose-700">RESET</span>.
+            </p>
           </Panel>
         </div>
       )}
@@ -572,6 +764,16 @@ export function AdminDashboard() {
                       <Square className="h-3.5 w-3.5" /> End
                     </Button>
                   )}
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    disabled={busy}
+                    onClick={() => handleDeleteRoom(r)}
+                    className="ml-auto border-rose-300/90 bg-rose-50/70 text-rose-700 hover:border-rose-500 hover:bg-rose-600 hover:text-white"
+                    title={`Delete ${r.name}`}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" /> Delete
+                  </Button>
                 </div>
                 {r.activeSessionId && (
                   <div className="mt-3 flex flex-wrap gap-1.5 border-t border-arena-border pt-3">
@@ -730,7 +932,8 @@ export function AdminDashboard() {
                       <th className="py-2.5 pr-3">Team</th>
                       <th className="py-2.5 pr-3">Login</th>
                       <th className="py-2.5 pr-3">Room</th>
-                      <th className="py-2.5 text-right">Wallet</th>
+                      <th className="py-2.5 pr-3 text-right">Wallet</th>
+                      <th className="py-2.5 text-right">Action</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-white/50">
@@ -759,8 +962,21 @@ export function AdminDashboard() {
                         <td className="py-2.5 pr-3">
                           <Badge tone="neutral">{t.roomCode}</Badge>
                         </td>
-                        <td className="py-2.5 text-right font-mono font-bold text-arena-accent">
+                        <td className="py-2.5 pr-3 text-right font-mono font-bold text-arena-accent">
                           {formatCredits(t.balance)}
+                        </td>
+                        <td className="py-2.5 text-right">
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => handleDeleteTeam(t)}
+                            title={`Delete ${t.name}`}
+                            aria-label={`Delete ${t.name}`}
+                            className="inline-flex items-center gap-1 rounded-xl border border-rose-200/90 bg-rose-50/75 px-2.5 py-1 text-xs font-bold text-rose-700 transition hover:border-rose-500 hover:bg-rose-600 hover:text-white disabled:opacity-50"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                            Delete
+                          </button>
                         </td>
                       </tr>
                     ))}
@@ -1087,7 +1303,10 @@ export function AdminDashboard() {
               <div className="flex flex-wrap items-center gap-2">
                 <select
                   value={typeFilter}
-                  onChange={(e) => setTypeFilter(e.target.value)}
+                  onChange={(e) => {
+                    setTypeFilter(e.target.value);
+                    setSelectedQuestionIds(new Set());
+                  }}
                   className="liquid-glass-pill rounded-full px-3 py-1.5 text-xs font-bold text-slate-900 outline-none"
                 >
                   <option value="">All 4 Types</option>
@@ -1099,7 +1318,10 @@ export function AdminDashboard() {
                 </select>
                 <select
                   value={stageFilter}
-                  onChange={(e) => setStageFilter(e.target.value)}
+                  onChange={(e) => {
+                    setStageFilter(e.target.value);
+                    setSelectedQuestionIds(new Set());
+                  }}
                   className="liquid-glass-pill rounded-full px-3 py-1.5 text-xs font-bold text-slate-900 outline-none"
                 >
                   <option value="">All Stages</option>
@@ -1112,23 +1334,124 @@ export function AdminDashboard() {
               </div>
             }
           >
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-rose-200/80 bg-rose-50/60 p-3 backdrop-blur-sm">
+              {/* Bulk delete by Stage */}
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs font-bold uppercase tracking-wider text-rose-900">
+                  Bulk Delete Stage:
+                </span>
+                <select
+                  aria-label="Select stage to delete all questions"
+                  value={deleteStageTarget}
+                  onChange={(e) => setDeleteStageTarget(e.target.value as Stage | '')}
+                  className="liquid-glass-pill rounded-full px-3 py-1.5 text-xs font-bold text-slate-900 outline-none"
+                >
+                  <option value="">Choose stage...</option>
+                  {STAGES.map((s) => (
+                    <option key={s} value={s}>
+                      {STAGE_CONFIG[s].label} ({overview?.questionsByStage[s] ?? 0})
+                    </option>
+                  ))}
+                </select>
+                <Button
+                  size="sm"
+                  variant="danger"
+                  disabled={
+                    busy ||
+                    !deleteStageTarget ||
+                    (overview?.questionsByStage[deleteStageTarget] ?? 0) === 0
+                  }
+                  onClick={handleDeleteQuestionsByStage}
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  Delete All in Stage
+                </Button>
+              </div>
+
+              {/* Checkbox Multi-Select controls */}
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const allShownSelected =
+                      questions.length > 0 &&
+                      questions.every((q) => selectedQuestionIds.has(q.id));
+                    if (allShownSelected) {
+                      setSelectedQuestionIds(new Set());
+                    } else {
+                      setSelectedQuestionIds(new Set(questions.map((q) => q.id)));
+                    }
+                  }}
+                  className="rounded-full border border-white/80 bg-white/70 px-3 py-1.5 text-xs font-bold text-slate-800 shadow-sm transition hover:bg-white"
+                >
+                  {questions.length > 0 && questions.every((q) => selectedQuestionIds.has(q.id))
+                    ? 'Clear Selection'
+                    : 'Select All Shown'}
+                </button>
+                {selectedQuestionIds.size > 0 && (
+                  <Button
+                    size="sm"
+                    variant="danger"
+                    disabled={busy}
+                    onClick={handleDeleteSelectedQuestions}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Delete Selected ({selectedQuestionIds.size})
+                  </Button>
+                )}
+              </div>
+            </div>
+
             <div className="max-h-[540px] space-y-3 overflow-y-auto pr-1">
-              {questions.map((q) => (
+              {questions.map((q) => {
+                const isSelected = selectedQuestionIds.has(q.id);
+                return (
                 <div
                   key={q.id}
-                  className="rounded-2xl border border-white/80 bg-white/60 p-4 text-sm backdrop-blur-sm shadow-sm"
+                  className={`rounded-2xl border p-4 text-sm backdrop-blur-sm shadow-sm transition ${
+                    isSelected
+                      ? 'border-rose-400 bg-rose-50/75 ring-1 ring-rose-300'
+                      : 'border-white/80 bg-white/60'
+                  }`}
                 >
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Badge tone="accent">{STAGE_CONFIG[q.stage].label}</Badge>
-                    <Badge tone="primary">{QUESTION_TYPE_LABELS[q.type]}</Badge>
-                    {q.type === 'FILL_IN_BLANK' && q.mediaMode && (
-                      <Badge tone="purple">{q.mediaMode}</Badge>
-                    )}
-                    {q.durationSeconds && (
-                      <span className="font-mono text-xs font-semibold text-amber-800">
-                        {q.durationSeconds}s
-                      </span>
-                    )}
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={isSelected}
+                        onChange={(e) => {
+                          setSelectedQuestionIds((prev) => {
+                            const next = new Set(prev);
+                            if (e.target.checked) next.add(q.id);
+                            else next.delete(q.id);
+                            return next;
+                          });
+                        }}
+                        aria-label={`Select question ${q.text.slice(0, 40)}`}
+                        className="h-4 w-4 cursor-pointer accent-rose-600"
+                      />
+                      <Badge tone="accent">{STAGE_CONFIG[q.stage].label}</Badge>
+                      <Badge tone="primary">{QUESTION_TYPE_LABELS[q.type]}</Badge>
+                      {q.type === 'FILL_IN_BLANK' && q.mediaMode && (
+                        <Badge tone="purple">{q.mediaMode}</Badge>
+                      )}
+                      {q.durationSeconds && (
+                        <span className="font-mono text-xs font-semibold text-amber-800">
+                          {q.durationSeconds}s
+                        </span>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => handleDeleteQuestion(q)}
+                      title="Delete question"
+                      aria-label="Delete question"
+                      className="inline-flex items-center gap-1 rounded-xl border border-rose-200/90 bg-rose-50/80 px-2.5 py-1 text-xs font-bold text-rose-700 transition hover:border-rose-500 hover:bg-rose-600 hover:text-white disabled:opacity-50"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      Delete
+                    </button>
                   </div>
                   <p className="mt-2 font-bold text-slate-900">{q.text}</p>
                   {q.imageUrl && (
@@ -1174,7 +1497,8 @@ export function AdminDashboard() {
                     </p>
                   )}
                 </div>
-              ))}
+                );
+              })}
             </div>
           </Panel>
         </div>

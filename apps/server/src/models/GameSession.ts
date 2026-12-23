@@ -10,6 +10,7 @@ export interface IGameSession extends Document {
   pausedAt?: Date | null;
   totalPausedMs: number;
   selectedTeamId?: Types.ObjectId | null;
+  turnVersion: number;
   questionOrderVersion: number;
   startedAt?: Date | null;
   completedAt?: Date | null;
@@ -26,6 +27,7 @@ const gameSessionSchema = new Schema<IGameSession>(
     pausedAt: { type: Date, default: null },
     totalPausedMs: { type: Number, default: 0 },
     selectedTeamId: { type: Schema.Types.ObjectId, ref: 'Team', default: null },
+    turnVersion: { type: Number, default: 0 },
     questionOrderVersion: { type: Number, default: 1 },
     startedAt: { type: Date, default: null },
     completedAt: { type: Date, default: null },

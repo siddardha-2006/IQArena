@@ -29,6 +29,10 @@ import {
 export const handlerRouter = Router();
 handlerRouter.use(requireAuth, requireRole('HANDLER', 'ADMIN'));
 
+// Per-room monotonic sequence + FIFO promise chain so rapid Team A -> Team B clicks never race
+const roomTurnSeq = new Map<string, number>();
+const roomTurnQueue = new Map<string, Promise<unknown>>();
+
 function resolveRoomId(userRoomId?: string | null, queryRoomId?: unknown): string {
   if (typeof queryRoomId === 'string' && queryRoomId && !userRoomId) return queryRoomId;
   if (!userRoomId) {
@@ -93,21 +97,35 @@ handlerRouter.post(
         ? req.query.roomId
         : resolveRoomId(req.user!.assignedRoomId?.toString());
 
-    const result = await selectTurnTeam({
-      roomId,
-      teamId: req.body.teamId,
-      actorId: req.user!._id.toString(),
-      actorUsername: req.user!.username,
-      actorRole: req.user!.role === 'ADMIN' ? 'ADMIN' : 'HANDLER',
-    });
+    const seq = (roomTurnSeq.get(roomId) ?? 0) + 1;
+    roomTurnSeq.set(roomId, seq);
 
-    const io = getIO();
-    if (io) {
-      io.to(socketRoomName.room(result.roomId)).emit(SOCKET_EVENTS.ROOM_TURN, {
-        activeTurn: result.activeTurn,
-        serverTime: result.serverTime,
-      });
-      await emitHandlerSnapshot(result.roomId);
+    const prevTask = roomTurnQueue.get(roomId) ?? Promise.resolve();
+    const runTask = prevTask
+      .catch(() => {})
+      .then(() =>
+        selectTurnTeam({
+          roomId,
+          teamId: req.body.teamId,
+          actorId: req.user!._id.toString(),
+          actorUsername: req.user!.username,
+          actorRole: req.user!.role === 'ADMIN' ? 'ADMIN' : 'HANDLER',
+        }),
+      );
+    roomTurnQueue.set(roomId, runTask);
+
+    const result = await runTask;
+
+    // Only broadcast if this is still the latest click for this room (prevents A->B->A flicker!)
+    if (roomTurnSeq.get(roomId) === seq) {
+      const io = getIO();
+      if (io) {
+        io.to(socketRoomName.room(result.roomId)).emit(SOCKET_EVENTS.ROOM_TURN, {
+          activeTurn: result.activeTurn,
+          serverTime: result.serverTime,
+        });
+        void emitHandlerSnapshot(result.roomId).catch(() => {});
+      }
     }
 
     res.json(result);

@@ -93,10 +93,16 @@ export async function emitStageChange(roomId: string, stage: string): Promise<vo
   await emitHandlerSnapshot(roomId);
 }
 
+const handlerSnapshotSeq = new Map<string, number>();
+
 export async function emitHandlerSnapshot(roomId: string): Promise<void> {
   if (!ioInstance) return;
+  const seq = (handlerSnapshotSeq.get(roomId) ?? 0) + 1;
+  handlerSnapshotSeq.set(roomId, seq);
   try {
     const state = await getHandlerRoomState(roomId, getOnlineTeamIds(roomId));
+    // Drop stale snapshots if a newer snapshot was already triggered for this room
+    if (handlerSnapshotSeq.get(roomId) !== seq) return;
     ioInstance.to(socketRoomName.handler(roomId)).emit(SOCKET_EVENTS.ROOM_STATE, state);
   } catch (err) {
     logger.warn({ err, roomId }, 'Failed to emit handler snapshot');

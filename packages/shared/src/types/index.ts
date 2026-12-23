@@ -233,6 +233,7 @@ export interface HandlerRoomDTO {
     startedAt?: string | null;
     completedAt?: string | null;
     selectedTeamId?: string | null;
+    turnVersion?: number;
   } | null;
   stageQuestionStats?: {
     total: number;

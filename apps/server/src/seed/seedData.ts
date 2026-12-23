@@ -9,7 +9,11 @@ import {
   type Stage,
 } from '@cdc/shared';
 import { logger } from '../config/logger.js';
-import { AUDIO_UPLOAD_DIR, ensureAudioUploadDir } from '../config/uploads.js';
+import {
+  AUDIO_UPLOAD_DIR,
+  ensureAudioFileInGridFS,
+  ensureAudioUploadDir,
+} from '../config/uploads.js';
 import { QuestionModel, RoomModel, TeamModel, UserModel } from '../models/index.js';
 import { prepareRoomSession } from '../services/session.service.js';
 
@@ -29,15 +33,18 @@ interface SeedQuestion {
   requiresManualReview?: boolean;
 }
 
-function ensureSampleAudioFile(): string {
+async function ensureSampleAudioFile(): Promise<string> {
   ensureAudioUploadDir();
   const filename = 'sample-chime.wav';
   const fullPath = path.join(AUDIO_UPLOAD_DIR, filename);
-  if (!fs.existsSync(fullPath)) {
+  let buf: Buffer;
+  if (fs.existsSync(fullPath)) {
+    buf = fs.readFileSync(fullPath);
+  } else {
     const sampleRate = 22050;
     const durationSec = 1.2;
     const numSamples = Math.floor(sampleRate * durationSec);
-    const buf = Buffer.alloc(44 + numSamples * 2);
+    buf = Buffer.alloc(44 + numSamples * 2);
     buf.write('RIFF', 0);
     buf.writeUInt32LE(36 + numSamples * 2, 4);
     buf.write('WAVE', 8);
@@ -63,6 +70,12 @@ function ensureSampleAudioFile(): string {
     }
     fs.writeFileSync(fullPath, buf);
   }
+  await ensureAudioFileInGridFS({
+    buffer: buf,
+    filename,
+    originalName: filename,
+    contentType: 'audio/wav',
+  });
   return `/api/uploads/audio/${filename}`;
 }
 
@@ -376,8 +389,8 @@ export async function seedDatabaseIfEmpty(force = false): Promise<void> {
     createdRooms.push(room);
   }
 
-  // 3. Questions (150 total across 5 stages) + sample chime audio
-  ensureSampleAudioFile();
+  // 3. Questions (150 total across 5 stages) + sample chime audio stored in GridFS
+  await ensureSampleAudioFile();
   const existingQuestions = await QuestionModel.countDocuments();
   if (existingQuestions === 0) {
     const fullBank = buildFullQuestionBank();

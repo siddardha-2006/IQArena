@@ -479,6 +479,7 @@ export async function getHandlerRoomState(
           startedAt: session.startedAt ? session.startedAt.toISOString() : null,
           completedAt: session.completedAt ? session.completedAt.toISOString() : null,
           selectedTeamId: session.selectedTeamId ? session.selectedTeamId.toString() : null,
+          turnVersion: session.turnVersion ?? 0,
         }
       : null,
     stageQuestionStats,
@@ -986,6 +987,7 @@ export async function activateLifeline(params: {
       refunded = true;
       // Turn complete: clear handler selection so handler picks the next team
       session.selectedTeamId = null;
+      session.turnVersion = (session.turnVersion ?? 0) + 1;
       await session.save({ session: mongoSession ?? undefined });
       return {
         roomId: attempt.roomId.toString(),
@@ -1074,6 +1076,7 @@ export async function submitAnswer(params: {
         { session: mongoSession ?? undefined },
       );
       session.selectedTeamId = null;
+      session.turnVersion = (session.turnVersion ?? 0) + 1;
       await session.save({ session: mongoSession ?? undefined });
       throw new AppError(400, 'Deadline passed — attempt expired', 'DEADLINE_PASSED');
     }
@@ -1124,6 +1127,7 @@ export async function submitAnswer(params: {
 
       // Turn complete: clear handler selection so handler picks the next team
       session.selectedTeamId = null;
+      session.turnVersion = (session.turnVersion ?? 0) + 1;
       await session.save({ session: mongoSession ?? undefined });
 
       return {
@@ -1207,6 +1211,7 @@ export async function submitAnswer(params: {
 
     // Turn complete: clear handler selection so handler picks the next team
     session.selectedTeamId = null;
+      session.turnVersion = (session.turnVersion ?? 0) + 1;
     await session.save({ session: mongoSession ?? undefined });
 
     return {
@@ -1372,25 +1377,38 @@ export async function selectTurnTeam(params: {
 }): Promise<{
   roomId: string;
   activeTurn: RoomActiveTurnDTO | null;
+  turnVersion: number;
   serverTime: string;
 }> {
-  const room = await RoomModel.findById(params.roomId);
+  const room = await RoomModel.findById(params.roomId).select('_id activeGameSessionId').lean();
   if (!room || !room.activeGameSessionId) {
     throw new AppError(400, 'Room does not have a prepared game session', 'NO_SESSION');
   }
 
-  const session = await GameSessionModel.findById(room.activeGameSessionId);
+  // Run session, active-attempt, and team lookups in parallel to eliminate sequential Atlas latency
+  const [session, activeAttempt, team] = await Promise.all([
+    GameSessionModel.findById(room.activeGameSessionId).select('_id currentStage').lean(),
+    QuestionPurchaseModel.findOne({
+      sessionId: room.activeGameSessionId,
+      roomId: room._id,
+      status: 'ACTIVE',
+    })
+      .select('teamId')
+      .lean(),
+    params.teamId
+      ? TeamModel.findOne({
+          _id: params.teamId,
+          roomId: room._id,
+          isActive: true,
+        })
+          .select('_id name')
+          .lean()
+      : Promise.resolve(null),
+  ]);
+
   if (!session) throw new AppError(404, 'Game session not found', 'NO_SESSION');
 
   // Cannot switch or clear the turn while a question is actively being answered
-  const activeAttempt = await QuestionPurchaseModel.findOne({
-    sessionId: session._id,
-    roomId: room._id,
-    status: 'ACTIVE',
-  })
-    .select('teamId')
-    .lean();
-
   if (activeAttempt) {
     throw new AppError(
       409,
@@ -1400,28 +1418,31 @@ export async function selectTurnTeam(params: {
   }
 
   if (!params.teamId) {
-    session.selectedTeamId = null;
-    await session.save();
+    const updated = await GameSessionModel.findByIdAndUpdate(
+      session._id,
+      { $set: { selectedTeamId: null }, $inc: { turnVersion: 1 } },
+      { new: true, projection: { turnVersion: 1 } },
+    ).lean();
     return {
       roomId: room._id.toString(),
       activeTurn: null,
+      turnVersion: updated?.turnVersion ?? 0,
       serverTime: new Date().toISOString(),
     };
   }
 
-  const team = await TeamModel.findOne({
-    _id: params.teamId,
-    roomId: room._id,
-    isActive: true,
-  });
   if (!team) {
     throw new AppError(404, 'Team not found in this room', 'TEAM_NOT_FOUND');
   }
 
-  session.selectedTeamId = team._id;
-  await session.save();
+  const updated = await GameSessionModel.findByIdAndUpdate(
+    session._id,
+    { $set: { selectedTeamId: team._id }, $inc: { turnVersion: 1 } },
+    { new: true, projection: { turnVersion: 1 } },
+  ).lean();
 
-  await logAudit({
+  // Non-blocking audit log so click response returns immediately
+  void logAudit({
     actorId: params.actorId,
     actorUsername: params.actorUsername,
     actorRole: params.actorRole,
@@ -1430,7 +1451,7 @@ export async function selectTurnTeam(params: {
     targetType: 'Team',
     targetId: team._id.toString(),
     metadata: { teamName: team.name, stage: session.currentStage },
-  });
+  }).catch(() => {});
 
   return {
     roomId: room._id.toString(),
@@ -1440,6 +1461,7 @@ export async function selectTurnTeam(params: {
       stage: session.currentStage,
       phase: 'SELECTED',
     },
+    turnVersion: updated?.turnVersion ?? 0,
     serverTime: new Date().toISOString(),
   };
 }
@@ -1491,7 +1513,7 @@ export async function expireOverdueAttempts(): Promise<
     // Turn complete: clear handler selection so handler picks the next team
     await GameSessionModel.findOneAndUpdate(
       { _id: updated.sessionId, selectedTeamId: updated.teamId },
-      { $set: { selectedTeamId: null } },
+      { $set: { selectedTeamId: null }, $inc: { turnVersion: 1 } },
     );
 
     await logAudit({
