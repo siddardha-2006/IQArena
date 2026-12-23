@@ -1,0 +1,25 @@
+services:
+  - type: web
+    name: iq-arena-api
+    runtime: node
+    plan: free
+    buildCommand: npm install && npm run build --workspace=@cdc/shared && npm run build --workspace=@cdc/server
+    startCommand: npm run start --workspace=@cdc/server
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: USE_MEMORY_DB
+        value: "false"
+      - key: COOKIE_SECURE
+        value: "true"
+      - key: LOG_LEVEL
+        value: info
+      - key: MONGODB_URI
+        sync: false
+      - key: CLIENT_ORIGIN
+        sync: false
+      - key: JWT_ACCESS_SECRET
+        generateValue: true
+      - key: JWT_REFRESH_SECRET
+        generateValue: true

@@ -1,0 +1,25 @@
+{
+  "name": "cdc-gaming-platform",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Career Development Club — Real-time multiplayer room-based quiz gaming platform (IQ Arena)",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "npm run build --workspace=@cdc/shared && concurrently -n \"SERVER,WEB\" -c \"cyan,magenta\" \"npm run dev --workspace=@cdc/server\" \"npm run dev --workspace=@cdc/web\"",
+    "build": "npm run build --workspace=@cdc/shared && npm run build --workspace=@cdc/server && npm run build --workspace=@cdc/web",
+    "typecheck": "npm run build --workspace=@cdc/shared && npm run typecheck --workspace=@cdc/server && npm run typecheck --workspace=@cdc/web",
+    "test": "npm run build --workspace=@cdc/shared && vitest run",
+    "seed": "npm run seed --workspace=@cdc/server"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2",
+    "typescript": "^5.7.3",
+    "vitest": "^2.1.8"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}
