@@ -268,6 +268,13 @@ teamRouter.get(
   '/leaderboard',
   asyncHandler(async (req, res) => {
     const teamId = getTeamId(req);
+    if (req.query.scope === 'global') {
+      const all = await getLeaderboard();
+      const leaderboard = all.slice(0, 10);
+      const myEntry = all.find((entry) => entry.teamId === teamId) ?? null;
+      res.json({ leaderboard, myEntry });
+      return;
+    }
     const team = await TeamModel.findById(teamId).select('roomId').lean();
     if (!team) throw new AppError(404, 'Team not found');
     const roomId = team.roomId.toString();

@@ -10,6 +10,7 @@ import {
   ShieldAlert,
   Sparkles,
   Timer,
+  Trophy,
   Wallet,
   X,
   XCircle,
@@ -21,6 +22,7 @@ import {
   calculateCorrectPayout,
   type ActiveAttemptDTO,
   type AnswerRevealedDTO,
+  type LeaderboardEntryDTO,
   type LifelineType,
   type RoomActiveTurnDTO,
   type TeamQuestionCardDTO,
@@ -43,6 +45,7 @@ import {
 } from '../../components/ui/LifelineAlertPill';
 import { VictoryCheerOverlay } from '../../components/ui/VictoryCheerOverlay';
 import { WrongEarthquakeOverlay } from '../../components/ui/WrongEarthquakeOverlay';
+import { LeaderboardTable } from '../leaderboard/LeaderboardTable';
 
 type TeamTab = 'arena' | 'wallet';
 
@@ -296,6 +299,9 @@ export function TeamDashboard() {
   const [extraSeconds, setExtraSeconds] = useState(20);
   const [busy, setBusy] = useState(false);
   const [transactions, setTransactions] = useState<TransactionDTO[]>([]);
+  const [finalLeaderboard, setFinalLeaderboard] = useState<LeaderboardEntryDTO[]>([]);
+  const [myFinalRank, setMyFinalRank] = useState<LeaderboardEntryDTO | null>(null);
+  const [loadingLeaderboard, setLoadingLeaderboard] = useState(false);
   const [cheerEvent, setCheerEvent] = useState<{
     key: string;
     netGain: number;
@@ -328,6 +334,22 @@ export function TeamDashboard() {
     }
   }, []);
 
+  const loadFinalLeaderboard = useCallback(async (silent = false) => {
+    if (!silent) setLoadingLeaderboard(true);
+    try {
+      const res = await apiFetch<{
+        leaderboard: LeaderboardEntryDTO[];
+        myEntry: LeaderboardEntryDTO | null;
+      }>('/team/leaderboard?scope=global');
+      setFinalLeaderboard(res.leaderboard);
+      setMyFinalRank(res.myEntry);
+    } catch {
+      // non-fatal
+    } finally {
+      if (!silent) setLoadingLeaderboard(false);
+    }
+  }, []);
+
   useEffect(() => {
     loadState();
 
@@ -356,6 +378,11 @@ export function TeamDashboard() {
         });
       }
       pushToast('info', `Room status: ${payload.status}`);
+      if (payload.status === 'COMPLETED') {
+        setSelectedCard(null);
+        setTab('arena');
+        void loadFinalLeaderboard();
+      }
       loadState();
     };
     const onStageChange = (payload: { stage: string; serverTime?: string }) => {
@@ -487,6 +514,11 @@ export function TeamDashboard() {
         loadState();
       }
     };
+    const onLeaderboardUpdated = () => {
+      if (useGameStore.getState().teamState?.session?.status === 'COMPLETED') {
+        void loadFinalLeaderboard(true);
+      }
+    };
     const onSuperseded = (payload: { message: string }) => {
       setSupersededMessage(payload.message);
     };
@@ -501,6 +533,7 @@ export function TeamDashboard() {
     socket.on(SOCKET_EVENTS.ANSWER_REVEALED, onAnswerRevealed);
     socket.on(SOCKET_EVENTS.LIFELINE_UPDATED, onLifeline);
     socket.on(SOCKET_EVENTS.ROOM_TURN, onRoomTurn);
+    socket.on(SOCKET_EVENTS.LEADERBOARD_UPDATED, onLeaderboardUpdated);
     socket.on(SOCKET_EVENTS.SESSION_SUPERSEDED, onSuperseded);
     if (socket.connected) setConnected(true);
 
@@ -517,11 +550,13 @@ export function TeamDashboard() {
       socket.off(SOCKET_EVENTS.ANSWER_REVEALED, onAnswerRevealed);
       socket.off(SOCKET_EVENTS.LIFELINE_UPDATED, onLifeline);
       socket.off(SOCKET_EVENTS.ROOM_TURN, onRoomTurn);
+      socket.off(SOCKET_EVENTS.LEADERBOARD_UPDATED, onLeaderboardUpdated);
       socket.off(SOCKET_EVENTS.SESSION_SUPERSEDED, onSuperseded);
     };
   }, [
     loadState,
     loadTransactions,
+    loadFinalLeaderboard,
     setConnected,
     setTeamState,
     setLastResult,
@@ -532,9 +567,17 @@ export function TeamDashboard() {
     user?.teamId,
   ]);
 
+  const isGameCompleted = teamState?.session?.status === 'COMPLETED';
+
   useEffect(() => {
     if (tab === 'wallet') loadTransactions();
   }, [tab, loadTransactions]);
+
+  useEffect(() => {
+    if (isGameCompleted) {
+      void loadFinalLeaderboard();
+    }
+  }, [isGameCompleted, loadFinalLeaderboard]);
 
   // 5-second background sync alongside real-time Socket.IO events (keeps Team reactive instantaneously)
   useEffect(() => {
@@ -542,9 +585,10 @@ export function TeamDashboard() {
       if (document.hidden || busy) return;
       loadState(true);
       if (tab === 'wallet') loadTransactions();
+      if (isGameCompleted) void loadFinalLeaderboard(true);
     }, 5000);
     return () => window.clearInterval(id);
-  }, [loadState, loadTransactions, tab, busy]);
+  }, [loadState, loadTransactions, loadFinalLeaderboard, tab, busy, isGameCompleted]);
 
   const activeAttempt = teamState?.activeAttempt ?? null;
   const roomActiveTurn = teamState?.roomActiveTurn ?? null;
@@ -782,6 +826,7 @@ export function TeamDashboard() {
       title={teamState.team.name}
       subtitle={`${teamState.room.name} (${teamState.room.code})`}
       stage={currentStage}
+      background={isGameCompleted ? 'leaderboard' : 'default'}
       logoUrl={teamState.team.logoUrl}
       headerRight={
         <div className="flex flex-wrap items-center gap-2">
@@ -831,7 +876,11 @@ export function TeamDashboard() {
       {/* Tabs */}
       <div className="mb-5 flex flex-wrap gap-2">
         {[
-          { id: 'arena', label: 'Question Arena', icon: Zap },
+          {
+            id: 'arena',
+            label: isGameCompleted ? 'Final Leaderboard' : 'Question Arena',
+            icon: isGameCompleted ? Trophy : Zap,
+          },
           { id: 'wallet', label: 'Wallet Ledger', icon: History },
         ].map((item) => (
           <Button
@@ -846,7 +895,56 @@ export function TeamDashboard() {
         ))}
       </div>
 
-      {tab === 'arena' && (
+      {tab === 'arena' && isGameCompleted && (
+        <motion.div
+          key="team-final-leaderboard"
+          initial={{ opacity: 0, y: 14 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="space-y-4"
+        >
+          <div className="flex flex-col items-center gap-2 text-center">
+            <Badge tone="purple" className="px-3.5 py-1 text-xs uppercase tracking-wider">
+              <Trophy className="h-3.5 w-3.5" /> Game Completed
+            </Badge>
+            <h2 className="font-display text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900 drop-shadow-[0_2px_0_rgba(255,253,249,0.9)]">
+              Top 10 Leaderboard
+            </h2>
+            <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-slate-700">
+              All Rooms • Coins ↓ • Lifelines ↑ • Wrong ↑
+            </p>
+            {myFinalRank && (
+              <div className="liquid-glass-pill mt-1 inline-flex flex-wrap items-center justify-center gap-2.5 rounded-full px-4 py-1.5 text-xs font-bold text-slate-900">
+                <span className="font-mono font-extrabold text-arena-primary">
+                  Your Rank: #{myFinalRank.rank}
+                </span>
+                <span className="text-slate-400">•</span>
+                <span className="inline-flex items-center gap-1 font-mono font-extrabold">
+                  <Coins className="h-3.5 w-3.5 text-amber-500" />
+                  {formatCredits(myFinalRank.balance)}
+                </span>
+                <span className="text-slate-400">•</span>
+                <span>{myFinalRank.lifelinesUsed} Lifelines</span>
+                <span className="text-slate-400">•</span>
+                <span className="text-rose-700">{myFinalRank.wrong} Wrong</span>
+              </div>
+            )}
+          </div>
+
+          {loadingLeaderboard && finalLeaderboard.length === 0 ? (
+            <div className="glass-panel rounded-3xl py-12 text-center text-sm font-semibold text-slate-700">
+              Loading final standings...
+            </div>
+          ) : (
+            <LeaderboardTable
+              entries={finalLeaderboard}
+              highlightTeamId={teamState.team.id}
+              showRoom
+            />
+          )}
+        </motion.div>
+      )}
+
+      {tab === 'arena' && !isGameCompleted && (
         <div className="space-y-6">
           {/* Active Question Stage — Open Floating Canvas */}
           {activeAttempt ? (
