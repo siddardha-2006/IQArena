@@ -27,9 +27,9 @@ export function Button({
       'bg-transparent text-slate-800 border border-transparent hover:text-slate-950 hover:bg-white/45 hover:backdrop-blur-sm disabled:text-slate-500',
   };
   const sizes: Record<NonNullable<ButtonProps['size']>, string> = {
-    sm: 'px-3 py-1.5 text-xs rounded-xl',
-    md: 'px-4 py-2 text-sm rounded-2xl',
-    lg: 'px-5 py-2.5 text-base rounded-2xl',
+    sm: 'px-2.5 py-1 text-xs rounded-xl',
+    md: 'px-3.5 py-1.5 text-sm rounded-2xl',
+    lg: 'px-4 py-2 text-sm sm:text-base rounded-2xl',
   };
 
   return (
@@ -90,19 +90,19 @@ export function StatCard({
   accentClass?: string;
 }) {
   return (
-    <div className="glass-panel overflow-hidden rounded-3xl p-4 sm:p-5 transition-transform duration-200 hover:-translate-y-0.5">
+    <div className="glass-panel overflow-hidden rounded-3xl p-3.5 sm:p-4 transition-transform duration-200 hover:-translate-y-0.5">
       <div className="flex items-start justify-between gap-3">
         <div>
-          <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-slate-700">
+          <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-slate-700">
             {label}
           </p>
-          <p className={cn('mt-1.5 font-display text-2xl font-bold sm:text-3xl', accentClass)}>
+          <p className={cn('mt-1 font-display text-xl font-bold sm:text-2xl', accentClass)}>
             {value}
           </p>
-          {sub && <p className="mt-1 text-xs font-medium text-slate-600">{sub}</p>}
+          {sub && <p className="mt-0.5 text-[11px] font-medium text-slate-600">{sub}</p>}
         </div>
         {icon && (
-          <div className="rounded-2xl border border-white/80 bg-white/55 p-2.5 text-slate-900 shadow-[inset_0_1px_0_rgba(255,255,255,0.9)] backdrop-blur-sm">
+          <div className="rounded-2xl border border-white/80 bg-white/55 p-2 text-slate-900 shadow-[inset_0_1px_0_rgba(255,255,255,0.9)] backdrop-blur-sm">
             {icon}
           </div>
         )}
@@ -125,16 +125,16 @@ export function Panel({
   className?: string;
 }) {
   return (
-    <div className={cn('glass-panel rounded-3xl p-4 sm:p-6', className)}>
+    <div className={cn('glass-panel rounded-3xl p-3.5 sm:p-4', className)}>
       {(title || action) && (
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-white/60 pb-3.5">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2.5 border-b border-white/60 pb-2.5">
           <div>
             {title && (
-              <h3 className="font-display text-base font-bold text-slate-900 sm:text-lg">
+              <h3 className="font-display text-sm font-bold text-slate-900 sm:text-base">
                 {title}
               </h3>
             )}
-            {subtitle && <p className="mt-0.5 text-xs font-medium text-slate-600 sm:text-sm">{subtitle}</p>}
+            {subtitle && <p className="mt-0.5 text-[11px] font-medium text-slate-600 sm:text-xs">{subtitle}</p>}
           </div>
           {action}
         </div>

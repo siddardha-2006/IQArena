@@ -664,7 +664,7 @@ export function TeamDashboard() {
   if (!teamState) {
     return (
       <AppShell title="IQ Arena" background="waiting">
-        <div className="py-24 text-center text-sm font-semibold text-slate-700">
+        <div className="py-12 text-center text-sm font-semibold text-slate-700">
           Loading arena state...
         </div>
       </AppShell>
@@ -702,9 +702,9 @@ export function TeamDashboard() {
           animate={{ opacity: 1, y: 0, scale: 1 }}
           exit={{ opacity: 0, y: -18, scale: 0.96 }}
           transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
-          className="flex min-h-[calc(100vh-160px)] flex-col items-center justify-center px-4 pb-20 text-center"
+          className="flex flex-col items-center justify-center px-4 py-4 text-center"
         >
-          <div className="liquid-glass-modal relative flex w-full max-w-lg flex-col items-center rounded-[34px] px-8 py-10 sm:px-10 sm:py-12">
+          <div className="liquid-glass-modal relative flex w-full max-w-lg flex-col items-center rounded-[30px] px-7 py-7 sm:px-9 sm:py-8">
             {/* Curved top glass sheen */}
             <span
               aria-hidden="true"
@@ -712,7 +712,7 @@ export function TeamDashboard() {
             />
 
             {/* Pulsing Team / IQ Arena Emblem */}
-            <div className="relative flex h-28 w-28 items-center justify-center">
+            <div className="relative flex h-24 w-24 items-center justify-center">
               <span
                 aria-hidden="true"
                 className="absolute inset-0 rounded-full border-2 border-indigo-400/60 animate-ping"
@@ -725,19 +725,19 @@ export function TeamDashboard() {
                 <img
                   src={teamState.team.logoUrl}
                   alt={`${teamState.team.name} logo`}
-                  className="relative z-10 h-20 w-20 rounded-2xl border-2 border-white bg-slate-900 object-cover shadow-lg"
+                  className="relative z-10 h-16 w-16 rounded-2xl border-2 border-white bg-slate-900 object-cover shadow-lg"
                 />
               ) : (
-                <IqArenaLogo size={76} className="relative z-10" />
+                <IqArenaLogo size={64} className="relative z-10" />
               )}
             </div>
 
-            <div className="mt-6 inline-flex items-center gap-2 rounded-full border border-indigo-200/90 bg-indigo-50/80 px-4 py-1 font-mono text-[11px] font-bold uppercase tracking-[0.2em] text-indigo-900 shadow-sm">
+            <div className="mt-4 inline-flex items-center gap-2 rounded-full border border-indigo-200/90 bg-indigo-50/80 px-4 py-1 font-mono text-[11px] font-bold uppercase tracking-[0.2em] text-indigo-900 shadow-sm">
               <span className="h-2 w-2 rounded-full bg-indigo-600 animate-pulse" />
               {session?.status === 'READY' ? 'Arena Ready • Launching Soon' : 'Stand By'}
             </div>
 
-            <h1 className="mt-4 font-display text-3xl font-extrabold tracking-tight text-slate-900 sm:text-4xl">
+            <h1 className="mt-3 font-display text-2xl font-extrabold tracking-tight text-slate-900 sm:text-3xl">
               {session?.status === 'READY'
                 ? 'Game Starts Soon'
                 : 'Waiting for Event Handler'}
@@ -829,7 +829,7 @@ export function TeamDashboard() {
       )}
 
       {/* Tabs */}
-      <div className="mb-5 flex flex-wrap gap-2">
+      <div className="mb-3 flex flex-wrap gap-2">
         {[
           { id: 'arena', label: 'Question Arena', icon: Zap },
           { id: 'wallet', label: 'Wallet Ledger', icon: History },
@@ -847,16 +847,16 @@ export function TeamDashboard() {
       </div>
 
       {tab === 'arena' && (
-        <div className="space-y-6">
+        <div className="space-y-4">
           {/* Active Question Stage — Open Floating Canvas */}
           {activeAttempt ? (
             <motion.div
               initial={{ opacity: 0, y: 12 }}
               animate={{ opacity: 1, y: 0 }}
-              className="py-2 sm:py-4"
+              className="py-1 sm:py-2"
             >
-              <div className="grid gap-8 lg:grid-cols-12 lg:items-start">
-                <div className="lg:col-span-8 space-y-6">
+              <div className="grid gap-5 lg:grid-cols-12 lg:items-start">
+                <div className="lg:col-span-8 space-y-4">
                   <div className="flex flex-wrap items-center gap-2">
                     <Badge tone="accent">{STAGE_CONFIG[activeAttempt.stage].label}</Badge>
                     <Badge tone="purple">{activeAttempt.question.type.replace(/_/g, ' ')}</Badge>
@@ -870,7 +870,7 @@ export function TeamDashboard() {
                     </Badge>
                   </div>
 
-                  <h2 className="font-display text-2xl sm:text-4xl font-extrabold leading-tight tracking-tight text-[#0F172A] drop-shadow-[0_1px_0_rgba(255,255,255,0.85)]">
+                  <h2 className="font-display text-xl sm:text-2xl lg:text-[28px] font-extrabold leading-snug tracking-tight text-[#0F172A] drop-shadow-[0_1px_0_rgba(255,255,255,0.85)]">
                     {activeAttempt.question.text}
                   </h2>
 
@@ -879,23 +879,23 @@ export function TeamDashboard() {
                       src={resolveImageUrl(activeAttempt.question.imageUrl)}
                       alt="Question visual"
                       referrerPolicy="no-referrer"
-                      className="max-h-72 rounded-2xl object-contain shadow-lg"
+                      className="max-h-48 rounded-2xl object-contain shadow-lg"
                     />
                   )}
 
                   {activeAttempt.question.audioUrl && (
-                    <div className="liquid-glass-pill max-w-lg rounded-2xl p-3">
+                    <div className="liquid-glass-pill max-w-lg rounded-2xl p-2">
                       <audio
                         controls
                         preload="metadata"
                         src={resolveMediaUrl(activeAttempt.question.audioUrl)}
-                        className="w-full"
+                        className="w-full h-9"
                       />
                     </div>
                   )}
 
                   {activeAttempt.status === 'PENDING_REVIEW' ? (
-                    <div className="rounded-2xl border border-purple-300/80 bg-purple-50/90 backdrop-blur-sm p-5 text-sm text-purple-900 shadow-sm">
+                    <div className="rounded-2xl border border-purple-300/80 bg-purple-50/90 backdrop-blur-sm p-4 text-sm text-purple-900 shadow-sm">
                       <p className="font-bold text-purple-950">Awaiting Event Handler Review</p>
                       <p className="mt-1">
                         Your descriptive answer{' '}
@@ -906,7 +906,7 @@ export function TeamDashboard() {
                       </p>
                     </div>
                   ) : activeAttempt.question.options.length > 0 ? (
-                    <div className="grid gap-3.5 sm:grid-cols-2">
+                    <div className="grid gap-2.5 sm:grid-cols-2">
                       {activeAttempt.question.options.map((opt, idx) => {
                         const isRemoved = activeAttempt.removedOptions.includes(opt);
                         const letter = String.fromCharCode(65 + idx);
@@ -917,7 +917,7 @@ export function TeamDashboard() {
                             disabled={isRemoved || busy || session?.isPaused}
                             onClick={() => handleSubmitAnswer(opt)}
                             className={cn(
-                              'group flex items-center gap-3.5 rounded-2xl border p-4 text-left backdrop-blur-md transition-all',
+                              'group flex items-center gap-3 rounded-2xl border p-3 text-left backdrop-blur-md transition-all',
                               isRemoved
                                 ? 'border-slate-300/60 bg-white/40 text-slate-500 line-through cursor-not-allowed'
                                 : 'border-white/90 bg-white/85 text-slate-900 shadow-[0_10px_28px_-12px_rgba(15,23,42,0.18)] hover:-translate-y-0.5 hover:border-arena-primary hover:bg-white hover:shadow-[0_16px_32px_-12px_rgba(29,78,216,0.28)]',
@@ -925,7 +925,7 @@ export function TeamDashboard() {
                           >
                             <span
                               className={cn(
-                                'flex h-9 w-9 shrink-0 items-center justify-center rounded-xl font-mono text-sm font-bold transition-colors',
+                                'flex h-8 w-8 shrink-0 items-center justify-center rounded-xl font-mono text-xs font-bold transition-colors',
                                 isRemoved
                                   ? 'bg-slate-200/80 text-slate-500'
                                   : 'bg-slate-900 text-white group-hover:bg-arena-primary',
@@ -1127,9 +1127,9 @@ export function TeamDashboard() {
             <motion.div
               initial={{ opacity: 0, y: 12 }}
               animate={{ opacity: 1, y: 0 }}
-              className="flex flex-col gap-5 py-2 sm:py-4 lg:flex-row lg:items-start"
+              className="flex flex-col gap-4 py-1 sm:py-2 lg:flex-row lg:items-start"
             >
-              <div className="min-w-0 flex-1 space-y-6">
+              <div className="min-w-0 flex-1 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-4">
                 <div className="flex flex-wrap items-center gap-2">
                   <Badge tone="warning">
@@ -1153,7 +1153,7 @@ export function TeamDashboard() {
                 />
               </div>
 
-              <h2 className="font-display text-2xl sm:text-4xl font-extrabold leading-tight tracking-tight text-[#0F172A] drop-shadow-[0_1px_0_rgba(255,255,255,0.85)]">
+              <h2 className="font-display text-xl sm:text-2xl lg:text-[28px] font-extrabold leading-snug tracking-tight text-[#0F172A] drop-shadow-[0_1px_0_rgba(255,255,255,0.85)]">
                 {teamState.roomActiveAttempt.question.text}
               </h2>
 
@@ -1162,23 +1162,23 @@ export function TeamDashboard() {
                   src={resolveImageUrl(teamState.roomActiveAttempt.question.imageUrl)}
                   alt="Question visual"
                   referrerPolicy="no-referrer"
-                  className="max-h-72 rounded-2xl object-contain shadow-lg"
+                  className="max-h-48 rounded-2xl object-contain shadow-lg"
                 />
               )}
 
               {teamState.roomActiveAttempt.question.audioUrl && (
-                <div className="liquid-glass-pill max-w-lg rounded-2xl p-3">
+                <div className="liquid-glass-pill max-w-lg rounded-2xl p-2">
                   <audio
                     controls
                     preload="metadata"
                     src={resolveMediaUrl(teamState.roomActiveAttempt.question.audioUrl)}
-                    className="w-full"
+                    className="w-full h-9"
                   />
                 </div>
               )}
 
               {teamState.roomActiveAttempt.question.options.length > 0 && (
-                <div className="grid gap-3.5 sm:grid-cols-2">
+                <div className="grid gap-2.5 sm:grid-cols-2">
                   {teamState.roomActiveAttempt.question.options.map((opt, idx) => {
                     const isRemoved = teamState.roomActiveAttempt!.removedOptions.includes(opt);
                     const letter = String.fromCharCode(65 + idx);
@@ -1186,7 +1186,7 @@ export function TeamDashboard() {
                       <div
                         key={opt}
                         className={cn(
-                          'flex items-center gap-3.5 rounded-2xl border p-4 text-left backdrop-blur-md',
+                          'flex items-center gap-3 rounded-2xl border p-3 text-left backdrop-blur-md',
                           isRemoved
                             ? 'border-slate-300/60 bg-white/40 text-slate-500 line-through'
                             : 'border-white/90 bg-white/80 text-slate-900 shadow-[0_10px_28px_-12px_rgba(15,23,42,0.16)]',
@@ -1230,8 +1230,8 @@ export function TeamDashboard() {
             </motion.div>
           ) : (
             /* Floating 3D Mystery Gift Box Field — NO outer card wrapper */
-            <div className="flex flex-col gap-5 lg:flex-row lg:items-start">
-            <section className="min-w-0 flex-1 space-y-5 pt-1">
+            <div className="flex flex-col gap-4 lg:flex-row lg:items-start">
+            <section className="min-w-0 flex-1 space-y-3 pt-0.5">
               <div className="flex flex-wrap items-center justify-between gap-3 px-1">
                 <div className="flex flex-wrap items-center gap-2.5">
                   <h2 className="font-display text-xl sm:text-2xl font-extrabold tracking-tight text-[#0F172A]">
@@ -1289,7 +1289,7 @@ export function TeamDashboard() {
                 </div>
               )}
 
-              <div className="grid grid-cols-5 gap-x-5 gap-y-8 px-2 py-4 sm:grid-cols-6 sm:gap-x-7 sm:gap-y-10 md:grid-cols-10 md:gap-x-5 md:gap-y-10">
+              <div className="grid grid-cols-5 gap-x-4 gap-y-6 px-2 py-2 sm:grid-cols-6 sm:gap-x-6 sm:gap-y-7 md:grid-cols-10 md:gap-x-4 md:gap-y-7">
                 {teamState.questions.map((card, idx) => {
                   const isAvailable = card.status === 'AVAILABLE';
                   const hasMinBalance = teamState.wallet.balance >= card.minPurchaseAmount;
@@ -1409,7 +1409,7 @@ export function TeamDashboard() {
                 exit={{ scale: 0.94, opacity: 0, filter: 'blur(4px)' }}
                 transition={{ type: 'spring', stiffness: 260, damping: 24 }}
                 onClick={(e) => e.stopPropagation()}
-                className="liquid-glass-modal w-full max-w-md rounded-3xl p-6"
+                className="liquid-glass-modal max-h-[92vh] w-full max-w-md overflow-y-auto rounded-3xl p-5"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <Badge tone="accent">
@@ -1421,10 +1421,10 @@ export function TeamDashboard() {
                       : `Range: ${formatCredits(minStake)} – ${formatCredits(selectedCard.maxPurchaseAmount!)}`}
                   </Badge>
                 </div>
-                <h3 className="mt-3 font-display text-2xl font-bold text-arena-text">
+                <h3 className="mt-2 font-display text-xl font-bold text-arena-text">
                   Choose Your Stake
                 </h3>
-                <p className="mt-2 text-sm text-arena-muted">
+                <p className="mt-1.5 text-xs sm:text-sm text-arena-muted">
                   {isUnlimited ? (
                     <>
                       Wildcard round — no upper limit! Enter any amount up to your full balance of{' '}

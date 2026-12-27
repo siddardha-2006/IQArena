@@ -166,9 +166,9 @@ function ArenaTeamCard({
   canSelect: boolean;
   onSelect: (teamId: string) => void;
 }) {
-  // Compact, mathematically identical dimensions for all 12 cards (empty, normal, selected, and live)
+  // Compact, mathematically identical dimensions tuned so all 12 cards + center stage fit 1366x768 Chrome tabs
   const fixedBoxClass =
-    'h-[106px] w-full rounded-xl border-2 px-3 py-2 box-border text-left overflow-visible';
+    'h-[90px] w-full rounded-xl border-2 px-2.5 py-1.5 box-border text-left overflow-visible';
 
   if (slot.empty) {
     return (
@@ -334,17 +334,17 @@ function ArenaTeamCard({
       </div>
 
       {/* ROW 2: Optional team logo + FULL-WIDTH big bold team name */}
-      <div className="relative z-10 flex w-full min-w-0 items-center gap-2 my-0.5">
+      <div className="relative z-10 flex w-full min-w-0 items-center gap-1.5 my-0.5">
         {team.logoUrl && (
           <img
             src={team.logoUrl}
             alt={`${team.name} logo`}
-            className="h-7 w-7 shrink-0 rounded-lg border border-white/50 bg-slate-900/40 object-cover shadow-sm"
+            className="h-6 w-6 shrink-0 rounded-lg border border-white/50 bg-slate-900/40 object-cover shadow-sm"
           />
         )}
         <span
           className={cn(
-            'block w-full min-w-0 truncate font-display text-[17px] font-extrabold leading-snug tracking-tight',
+            'block w-full min-w-0 truncate font-display text-[15px] font-extrabold leading-tight tracking-tight',
             useLightText
               ? 'text-white drop-shadow-[0_1px_3px_rgba(0,0,0,0.85)]'
               : reaction?.outcome === 'CORRECT'
@@ -362,7 +362,7 @@ function ArenaTeamCard({
       <div className="relative z-10 flex w-full items-center justify-between gap-1">
         <span
           className={cn(
-            'font-mono text-[13px] font-extrabold leading-none',
+            'font-mono text-[12px] font-extrabold leading-none',
             useLightText
               ? 'text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.8)]'
               : 'text-[#1D4ED8]',
@@ -745,7 +745,7 @@ export function HandlerDashboard() {
   if (!handlerState) {
     return (
       <AppShell title="Event Handler">
-        <div className="py-24 text-center text-sm text-arena-muted">Loading room console...</div>
+        <div className="py-12 text-center text-sm text-arena-muted">Loading room console...</div>
       </AppShell>
     );
   }
@@ -859,10 +859,10 @@ export function HandlerDashboard() {
               <ArrowLeft className="h-4 w-4" /> Back to Live Arena
             </Button>
             <div className="flex-1 text-center sm:pr-32">
-              <h2 className="font-display text-2xl font-extrabold tracking-tight text-slate-900 drop-shadow-[0_2px_0_rgba(255,253,249,0.9)]">
+              <h2 className="font-display text-xl font-extrabold tracking-tight text-slate-900 drop-shadow-[0_2px_0_rgba(255,253,249,0.9)]">
                 Top 10 Leaderboard
               </h2>
-              <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-slate-700">
+              <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-slate-700">
                 All Rooms • Coins ↓ • Lifelines ↑ • Wrong ↑
               </p>
             </div>
@@ -954,13 +954,20 @@ export function HandlerDashboard() {
 
       {/* LIVE ARENA VIEW (ONLY 12 EQUAL CARDS + CENTER STAGE) */}
       {view === 'arena' && (
-        <div className="space-y-6 pb-20">
-          <section className="space-y-3">
+        <div
+          className={cn(
+            'space-y-4 transition-[padding] duration-200',
+            bottomSlots.some(
+              (slot) => !slot.empty && !slot.activeAttempt && answerCard?.teamId === slot.team.id,
+            ) && 'pb-16',
+          )}
+        >
+          <section className="space-y-2.5">
             {/* Compact 12-card perimeter ring around a LARGE center stage */}
             {/* TOP SIDE — 4 identical compact cards centered above the stage */}
-            <div className="grid grid-cols-2 gap-3 lg:grid-cols-6">
+            <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-6">
               <div className="hidden lg:block" aria-hidden="true" />
-              <div className="col-span-2 grid grid-cols-2 gap-3 sm:grid-cols-4 lg:col-span-4">
+              <div className="col-span-2 grid grid-cols-2 gap-2.5 sm:grid-cols-4 lg:col-span-4">
                 {topSlots.map((slot) => {
                   const card =
                     !slot.empty && !slot.activeAttempt && answerCard?.teamId === slot.team.id
@@ -992,9 +999,9 @@ export function HandlerDashboard() {
             </div>
 
             {/* MIDDLE ROW — LEFT (2 compact) | HUGE CENTER STAGE (4 cols wide) | RIGHT (2 compact) */}
-            <div className="grid grid-cols-1 gap-3 lg:grid-cols-6 lg:items-stretch">
+            <div className="grid grid-cols-1 gap-2.5 lg:grid-cols-6 lg:items-stretch">
               {/* LEFT SIDE — 2 compact cards */}
-              <div className="grid grid-cols-2 gap-3 lg:col-span-1 lg:grid-cols-1 lg:content-around">
+              <div className="grid grid-cols-2 gap-2.5 lg:col-span-1 lg:grid-cols-1 lg:content-around">
                 {leftSlots.map((slot) => {
                   const card =
                     !slot.empty && !slot.activeAttempt && answerCard?.teamId === slot.team.id
@@ -1025,7 +1032,7 @@ export function HandlerDashboard() {
 
               {/* HUGE CENTER ARENA STAGE — Open Floating Canvas */}
               <div className="lg:col-span-4 flex">
-                <div className="flex w-full min-h-[420px] flex-col justify-between p-4 sm:p-7">
+                <div className="flex w-full min-h-[296px] flex-col justify-between p-3 sm:p-5">
                   <div>
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div className="flex items-center gap-2">
@@ -1090,13 +1097,13 @@ export function HandlerDashboard() {
                     </div>
 
                     {currentAttempt ? (
-                      <div className="mt-6 space-y-5">
-                        <div className="flex flex-wrap items-center justify-between gap-4">
+                      <div className="mt-3 space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-3">
                           <div className="min-w-0">
-                            <p className="text-xs font-bold uppercase tracking-widest text-arena-primary">
+                            <p className="text-[10px] font-bold uppercase tracking-widest text-arena-primary">
                               Active Turn
                             </p>
-                            <h2 className="truncate font-display text-3xl sm:text-4xl font-bold text-arena-text">
+                            <h2 className="truncate font-display text-2xl sm:text-3xl font-bold text-arena-text">
                               {currentAttempt.teamName}
                             </h2>
                           </div>
@@ -1108,8 +1115,8 @@ export function HandlerDashboard() {
                           />
                         </div>
 
-                        <div className="space-y-5 pt-1">
-                          <p className="font-display text-xl sm:text-2xl font-extrabold leading-snug text-[#0F172A] drop-shadow-[0_1px_0_rgba(255,255,255,0.85)]">
+                        <div className="space-y-3 pt-0.5">
+                          <p className="font-display text-lg sm:text-xl font-extrabold leading-snug text-[#0F172A] drop-shadow-[0_1px_0_rgba(255,255,255,0.85)]">
                             {currentAttempt.questionText}
                           </p>
 
@@ -1118,23 +1125,23 @@ export function HandlerDashboard() {
                               src={resolveImageUrl(currentAttempt.imageUrl)}
                               alt="Question visual"
                               referrerPolicy="no-referrer"
-                              className="max-h-56 rounded-2xl border border-white/80 object-contain shadow-lg"
+                              className="max-h-36 rounded-2xl border border-white/80 object-contain shadow-lg"
                             />
                           )}
 
                           {currentAttempt.audioUrl && (
-                            <div className="liquid-glass-pill max-w-lg rounded-2xl p-2.5">
+                            <div className="liquid-glass-pill max-w-lg rounded-2xl p-2">
                               <audio
                                 controls
                                 preload="metadata"
                                 src={resolveMediaUrl(currentAttempt.audioUrl)}
-                                className="w-full"
+                                className="w-full h-9"
                               />
                             </div>
                           )}
 
                           {currentAttempt.options.length > 0 && (
-                            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                               {currentAttempt.options.map((opt, idx) => {
                                 const letter = String.fromCharCode(65 + idx);
                                 const isRemoved = currentAttempt.removedOptions.includes(opt);
@@ -1142,7 +1149,7 @@ export function HandlerDashboard() {
                                   <div
                                     key={opt}
                                     className={cn(
-                                      'flex items-center gap-3 rounded-2xl border px-4 py-3 text-sm backdrop-blur-md',
+                                      'flex items-center gap-2.5 rounded-xl border px-3 py-2 text-xs sm:text-sm backdrop-blur-md',
                                       isRemoved
                                         ? 'border-slate-300/60 bg-white/40 text-slate-500 line-through'
                                         : 'border-white/90 bg-white/85 text-slate-900 shadow-[0_10px_28px_-12px_rgba(15,23,42,0.18)]',
@@ -1180,7 +1187,7 @@ export function HandlerDashboard() {
                         </div>
                       </div>
                     ) : selectedTeam ? (
-                      <div className="my-10 flex flex-col items-center justify-center px-6 py-12 text-center">
+                      <div className="my-4 flex flex-col items-center justify-center px-6 py-8 text-center">
                         <Badge tone="accent" className="px-3.5 py-1 text-xs uppercase shadow-sm">
                           Turn Assigned
                         </Badge>
@@ -1202,7 +1209,7 @@ export function HandlerDashboard() {
                         </Button>
                       </div>
                     ) : (
-                      <div className="my-10 flex flex-col items-center justify-center px-6 py-14 text-center">
+                      <div className="my-4 flex flex-col items-center justify-center px-6 py-8 text-center">
                         <div className="rounded-2xl bg-white/85 backdrop-blur-sm p-3.5 text-slate-900 shadow-md border border-white/90">
                           <Zap className="h-8 w-8" />
                         </div>
@@ -1232,7 +1239,7 @@ export function HandlerDashboard() {
               </div>
 
               {/* RIGHT SIDE — 2 compact cards */}
-              <div className="grid grid-cols-2 gap-3 lg:col-span-1 lg:grid-cols-1 lg:content-around">
+              <div className="grid grid-cols-2 gap-2.5 lg:col-span-1 lg:grid-cols-1 lg:content-around">
                 {rightSlots.map((slot) => {
                   const card =
                     !slot.empty && !slot.activeAttempt && answerCard?.teamId === slot.team.id
@@ -1263,9 +1270,9 @@ export function HandlerDashboard() {
             </div>
 
             {/* BOTTOM SIDE — 4 identical compact cards centered below the stage */}
-            <div className="grid grid-cols-2 gap-3 lg:grid-cols-6">
+            <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-6">
               <div className="hidden lg:block" aria-hidden="true" />
-              <div className="col-span-2 grid grid-cols-2 gap-3 sm:grid-cols-4 lg:col-span-4">
+              <div className="col-span-2 grid grid-cols-2 gap-2.5 sm:grid-cols-4 lg:col-span-4">
                 {bottomSlots.map((slot) => {
                   const card =
                     !slot.empty && !slot.activeAttempt && answerCard?.teamId === slot.team.id

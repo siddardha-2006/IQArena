@@ -72,28 +72,28 @@ export function LoginPage() {
   };
 
   return (
-    <div className="relative flex min-h-screen flex-col items-center overflow-hidden px-4">
+    <div className="relative flex min-h-screen flex-col items-center justify-center gap-6 overflow-hidden px-4 py-6 sm:gap-8">
       <PaperCutCareerBg />
       <UserReactivePaperLayer />
 
-      {/* Top center brand ONLY */}
+      {/* Centered brand + Liquid Glass sign-in block */}
       <motion.header
         initial={{ opacity: 0, y: -16 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.45, ease: FIELD_EASE }}
-        className="relative z-10 flex flex-col items-center pt-9 text-center sm:pt-12"
+        className="relative z-10 flex flex-col items-center text-center"
       >
-        <IqArenaLogo size={82} className="h-[78px] w-[78px] sm:h-[92px] sm:w-[92px]" />
-        <h1 className="mt-3 font-display text-4xl font-bold tracking-tight text-slate-900 drop-shadow-[0_2px_0_rgba(255,253,249,0.92)] sm:text-6xl">
+        <IqArenaLogo size={74} className="h-[64px] w-[64px] sm:h-[74px] sm:w-[74px]" />
+        <h1 className="mt-2 font-display text-3xl font-bold tracking-tight text-slate-900 drop-shadow-[0_2px_0_rgba(255,253,249,0.92)] sm:text-5xl">
           IQ Arena
         </h1>
-        <p className="mt-1.5 text-xs font-bold uppercase tracking-[0.22em] text-slate-700 drop-shadow-[0_1px_0_rgba(255,253,249,0.9)] sm:text-sm">
+        <p className="mt-1 text-[11px] font-bold uppercase tracking-[0.22em] text-slate-700 drop-shadow-[0_1px_0_rgba(255,253,249,0.9)] sm:text-xs">
           By Career Development Club
         </p>
       </motion.header>
 
       {/* Center morphing Liquid Glass stage */}
-      <main className="relative z-10 flex w-full flex-1 items-center justify-center pb-24 pt-6 sm:pb-32">
+      <main className="relative z-10 flex w-full items-center justify-center">
         <div className="relative flex items-center justify-center">
           {/* Ambient optical bloom behind the liquid glass */}
           <motion.div
@@ -151,8 +151,8 @@ export function LoginPage() {
             }}
             className={`liquid-glass-surface select-none ${
               expanded
-                ? 'w-[min(92vw,408px)] p-6 sm:p-7'
-                : 'h-[62px] w-[220px] cursor-pointer'
+                ? 'w-[min(92vw,386px)] p-5 sm:p-6'
+                : 'h-[56px] w-[204px] cursor-pointer'
             }`}
             onClick={!expanded ? () => handleToggle(true) : undefined}
             role={!expanded ? 'button' : undefined}
