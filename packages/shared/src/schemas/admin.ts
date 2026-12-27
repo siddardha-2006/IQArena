@@ -201,6 +201,18 @@ export const bulkQuestionsSchema = z.object({
   questions: z.array(createQuestionSchema).min(1).max(200),
 });
 
+export const importQuestionsUrlSchema = z.object({
+  url: z
+    .string()
+    .trim()
+    .min(8, 'Please enter a valid Google Drive, Google Sheet, or CSV/JSON URL.')
+    .max(2000)
+    .refine(
+      (v) => v.startsWith('https://') || v.startsWith('http://'),
+      'URL must start with https:// or http://',
+    ),
+});
+
 export const bulkDeleteQuestionsSchema = z
   .object({
     stage: z.enum(STAGES).optional(),

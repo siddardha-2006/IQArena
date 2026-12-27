@@ -1,10 +1,13 @@
 import crypto from 'node:crypto';
+import dns from 'node:dns/promises';
+import net from 'node:net';
 import express, { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import type { Types } from 'mongoose';
 import {
   STAGE_CONFIG,
   STAGES,
+  type QuestionType,
   type Stage,
   adjustWalletSchema,
   bulkDeleteQuestionsSchema,
@@ -14,6 +17,9 @@ import {
   createQuestionSchema,
   createRoomSchema,
   createTeamSchema,
+  detectQuestionImportFormat,
+  importQuestionsUrlSchema,
+  resolveQuestionImportUrl,
   sessionControlSchema,
   socketRoomName,
   SOCKET_EVENTS,
@@ -63,6 +69,118 @@ adminRouter.use(requireAuth, requireRole('ADMIN'));
 function csvEscape(v: unknown): string {
   const s = v === null || v === undefined ? '' : String(v);
   return `"${s.replace(/"/g, '""')}"`;
+}
+
+function isPrivateIpv4(ip: string): boolean {
+  const parts = ip.split('.').map((p) => Number(p));
+  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
+    return true;
+  }
+  const [a, b, c] = parts;
+  if (a === 0 || a === 10 || a === 127) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true;
+  if (a === 169 && b === 254) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 0 && (c === 0 || c === 2)) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 198 && (b === 18 || b === 19)) return true;
+  if (a === 198 && b === 51 && c === 100) return true;
+  if (a === 203 && b === 0 && c === 113) return true;
+  if (a >= 224) return true;
+  return false;
+}
+
+function isPrivateOrReservedIp(ip: string): boolean {
+  const version = net.isIP(ip);
+  if (version === 4) return isPrivateIpv4(ip);
+  if (version === 6) {
+    const lower = ip.toLowerCase();
+    if (lower === '::' || lower === '::1') return true;
+    if (lower.startsWith('::ffff:')) {
+      const rest = lower.slice(7);
+      if (net.isIP(rest) === 4) return isPrivateIpv4(rest);
+      const hexParts = rest.split(':');
+      if (hexParts.length === 2) {
+        const hi = parseInt(hexParts[0], 16);
+        const lo = parseInt(hexParts[1], 16);
+        if (!Number.isNaN(hi) && !Number.isNaN(lo)) {
+          return isPrivateIpv4(`${(hi >> 8) & 255}.${hi & 255}.${(lo >> 8) & 255}.${lo & 255}`);
+        }
+      }
+      return true;
+    }
+    if (lower.startsWith('fc') || lower.startsWith('fd')) return true;
+    if (lower.startsWith('fe8') || lower.startsWith('fe9') || lower.startsWith('fea') || lower.startsWith('feb')) {
+      return true;
+    }
+    if (lower.startsWith('ff')) return true;
+    return false;
+  }
+  return true;
+}
+
+async function assertSafePublicUrl(rawUrl: string): Promise<URL> {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new AppError(400, 'Invalid URL format.', 'INVALID_URL');
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    throw new AppError(400, 'Only http:// and https:// URLs are allowed.', 'INVALID_URL');
+  }
+  if (parsed.username || parsed.password) {
+    throw new AppError(400, 'URLs with embedded credentials are not allowed.', 'INVALID_URL');
+  }
+  const hostname = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (
+    !hostname ||
+    hostname === 'localhost' ||
+    hostname.endsWith('.localhost') ||
+    hostname.endsWith('.local') ||
+    hostname.endsWith('.internal')
+  ) {
+    throw new AppError(400, 'Private or local URLs cannot be fetched.', 'UNSAFE_URL');
+  }
+
+  if (net.isIP(hostname) !== 0) {
+    if (isPrivateOrReservedIp(hostname)) {
+      throw new AppError(400, 'Private or reserved IP addresses cannot be fetched.', 'UNSAFE_URL');
+    }
+    return parsed;
+  }
+
+  let resolved: Array<{ address: string }>;
+  try {
+    resolved = await dns.lookup(hostname, { all: true, verbatim: true });
+  } catch {
+    throw new AppError(400, `Could not resolve host "${hostname}".`, 'HOST_UNREACHABLE');
+  }
+  if (resolved.length === 0 || resolved.some((r) => isPrivateOrReservedIp(r.address))) {
+    throw new AppError(400, 'Target URL resolves to a private or blocked address.', 'UNSAFE_URL');
+  }
+  return parsed;
+}
+
+async function readResponseTextWithLimit(response: Response, maxBytes: number): Promise<string> {
+  if (!response.body) return '';
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (!value) continue;
+    total += value.byteLength;
+    if (total > maxBytes) {
+      await reader.cancel().catch(() => {});
+      throw new AppError(413, 'File exceeds the 2 MB import limit.', 'IMPORT_TOO_LARGE');
+    }
+    chunks.push(value);
+  }
+
+  return Buffer.concat(chunks.map((c) => Buffer.from(c))).toString('utf8');
 }
 
 adminRouter.get(
@@ -849,14 +967,151 @@ adminRouter.post(
 );
 
 adminRouter.post(
+  '/questions/import-fetch',
+  validateBody(importQuestionsUrlSchema),
+  asyncHandler(async (req, res) => {
+    const { url } = req.body as { url: string };
+    let resolved: ReturnType<typeof resolveQuestionImportUrl>;
+    try {
+      resolved = resolveQuestionImportUrl(url);
+    } catch (err) {
+      throw new AppError(400, (err as Error).message, 'INVALID_IMPORT_URL');
+    }
+
+    const MAX_BYTES = 2 * 1024 * 1024;
+    const MAX_REDIRECTS = 5;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 12000);
+
+    try {
+      let currentUrl = resolved.fetchUrl;
+      let response: Response | null = null;
+
+      for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+        await assertSafePublicUrl(currentUrl);
+        response = await fetch(currentUrl, {
+          method: 'GET',
+          redirect: 'manual',
+          signal: controller.signal,
+          headers: {
+            'User-Agent': 'IQArena-Importer/1.0',
+            Accept: 'text/csv,application/json,text/plain,*/*',
+          },
+        });
+
+        if (response.status >= 300 && response.status < 400) {
+          const location = response.headers.get('location');
+          if (!location) {
+            throw new AppError(502, 'Redirect response was missing a Location header.', 'IMPORT_FETCH_FAILED');
+          }
+          if (hop === MAX_REDIRECTS) {
+            throw new AppError(502, 'Too many redirects while fetching the file.', 'IMPORT_FETCH_FAILED');
+          }
+          currentUrl = new URL(location, currentUrl).toString();
+          continue;
+        }
+        break;
+      }
+
+      if (!response) {
+        throw new AppError(502, 'Failed to fetch the question file.', 'IMPORT_FETCH_FAILED');
+      }
+
+      if (!response.ok) {
+        const hint =
+          response.status === 401 || response.status === 403
+            ? ' Set sharing to "Anyone with the link" (Viewer) and try again.'
+            : response.status === 404
+              ? ' Check that the link points to an existing shared file.'
+              : '';
+        throw new AppError(
+          400,
+          `Could not download file (HTTP ${response.status}).${hint}`,
+          'IMPORT_FETCH_FAILED',
+        );
+      }
+
+      const contentLengthHeader = Number(response.headers.get('content-length') ?? 0);
+      if (contentLengthHeader > MAX_BYTES) {
+        throw new AppError(413, 'File exceeds the 2 MB import limit.', 'IMPORT_TOO_LARGE');
+      }
+
+      const contentType = (response.headers.get('content-type') ?? '').toLowerCase();
+      const content = await readResponseTextWithLimit(response, MAX_BYTES);
+      const trimmedHead = content.replace(/^\uFEFF/, '').trimStart().slice(0, 64).toLowerCase();
+
+      if (
+        contentType.includes('text/html') ||
+        trimmedHead.startsWith('<!doctype html') ||
+        trimmedHead.startsWith('<html') ||
+        trimmedHead.startsWith('<head')
+      ) {
+        throw new AppError(
+          400,
+          'The link returned a web/login page instead of CSV or JSON. Make sure Google Drive sharing is set to "Anyone with the link" (Viewer), or download the file and upload it directly.',
+          'IMPORT_HTML_RESPONSE',
+        );
+      }
+
+      const lowerUrl = currentUrl.toLowerCase();
+      const hint =
+        resolved.sourceKind === 'google-sheet' ||
+        contentType.includes('text/csv') ||
+        lowerUrl.endsWith('.csv')
+          ? 'csv'
+          : contentType.includes('application/json') || lowerUrl.endsWith('.json')
+            ? 'json'
+            : undefined;
+      const format = detectQuestionImportFormat(content, hint);
+
+      res.json({
+        content,
+        format,
+        sourceKind: resolved.sourceKind,
+        resolvedUrl: currentUrl,
+      });
+    } catch (err) {
+      if (err instanceof AppError) throw err;
+      if ((err as Error).name === 'AbortError') {
+        throw new AppError(504, 'Timed out while downloading the question file (12s limit).', 'IMPORT_TIMEOUT');
+      }
+      throw new AppError(502, 'Failed to fetch the question file from the provided URL.', 'IMPORT_FETCH_FAILED');
+    } finally {
+      clearTimeout(timeout);
+    }
+  }),
+);
+
+adminRouter.post(
   '/questions/bulk',
   validateBody(bulkQuestionsSchema),
   asyncHandler(async (req, res) => {
-    const docs = req.body.questions.map((item: Record<string, unknown>) => ({
-      ...item,
-      imageUrl: item.imageUrl || undefined,
-      lifelines: item.lifelines ?? { fiftyFifty: true, extraTime: true, skip: true },
-    }));
+    const docs = req.body.questions.map((item: Record<string, unknown>) => {
+      const stageKey = item.stage as Stage;
+      const type = item.type as QuestionType;
+      const isFourOption =
+        type === 'MCQ' || type === 'AUDIO_BASED' || type === 'IMAGE_BASED';
+      const mediaMode =
+        type === 'FILL_IN_BLANK' ? ((item.mediaMode as string | undefined) ?? 'TEXT') : undefined;
+      const imageUrl = typeof item.imageUrl === 'string' ? item.imageUrl.trim() : '';
+      const audioUrl = typeof item.audioUrl === 'string' ? item.audioUrl.trim() : '';
+      const rawOptions = Array.isArray(item.options) ? item.options : [];
+      return {
+        ...item,
+        mediaMode,
+        imageUrl: imageUrl || undefined,
+        audioUrl: audioUrl || undefined,
+        options: isFourOption
+          ? rawOptions.map((o) => String(o).trim()).filter(Boolean)
+          : [],
+        purchaseAmount: item.purchaseAmount ?? STAGE_CONFIG[stageKey].defaultPurchaseAmount,
+        lifelines: item.lifelines ?? {
+          fiftyFifty: isFourOption,
+          extraTime: true,
+          skip: true,
+        },
+      };
+    });
     const inserted = await QuestionModel.insertMany(docs);
     const touchedRooms = await syncPublishedQuestionsToSessions(
       inserted.map((q) => ({

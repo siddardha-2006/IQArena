@@ -6,3 +6,4 @@ export * from './schemas/game.js';
 export * from './types/index.js';
 export * from './utils/economy.js';
 export * from './utils/evaluation.js';
+export * from './utils/questionImport.js';

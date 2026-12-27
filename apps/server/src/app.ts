@@ -149,6 +149,136 @@ export function createApp() {
     }
   });
 
+  // Safe allowlisted proxy for public Google Drive images so /view, /open, and /uc links preview & display reliably
+  app.get('/api/uploads/drive-image/:fileId', async (req, res) => {
+    const fileId = String(req.params.fileId || '').trim();
+    if (!/^[a-zA-Z0-9_-]{10,120}$/.test(fileId)) {
+      res.status(400).json({ error: 'Invalid Google Drive file ID', code: 'INVALID_DRIVE_ID' });
+      return;
+    }
+
+    const isAllowedGoogleHost = (host: string) => {
+      const h = host.toLowerCase();
+      return (
+        h === 'drive.google.com' ||
+        h === 'drive.usercontent.google.com' ||
+        h.endsWith('.googleusercontent.com')
+      );
+    };
+
+    const MAX_IMAGE_BYTES = 15 * 1024 * 1024;
+    const candidates = [
+      `https://drive.google.com/uc?export=download&id=${encodeURIComponent(fileId)}`,
+      `https://drive.google.com/thumbnail?id=${encodeURIComponent(fileId)}&sz=w1600`,
+    ];
+
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 12000);
+
+    try {
+      for (const startUrl of candidates) {
+        let currentUrl = startUrl;
+        let response: Response | null = null;
+
+        for (let hop = 0; hop <= 5; hop++) {
+          let parsed: URL;
+          try {
+            parsed = new URL(currentUrl);
+          } catch {
+            response = null;
+            break;
+          }
+          if (parsed.protocol !== 'https:' || !isAllowedGoogleHost(parsed.hostname)) {
+            response = null;
+            break;
+          }
+
+          response = await fetch(currentUrl, {
+            method: 'GET',
+            redirect: 'manual',
+            signal: controller.signal,
+            headers: {
+              'User-Agent': 'IQArena-ImageProxy/1.0',
+              Accept: 'image/*,*/*;q=0.8',
+            },
+          });
+
+          if (response.status >= 300 && response.status < 400) {
+            const loc = response.headers.get('location');
+            if (!loc || hop === 5) {
+              response = null;
+              break;
+            }
+            currentUrl = new URL(loc, currentUrl).toString();
+            continue;
+          }
+          break;
+        }
+
+        if (!response || !response.ok || !response.body) continue;
+
+        const rawContentType = (response.headers.get('content-type') ?? '')
+          .split(';')[0]
+          .trim()
+          .toLowerCase();
+        if (!rawContentType.startsWith('image/')) continue;
+
+        const declaredLength = Number(response.headers.get('content-length') ?? 0);
+        if (declaredLength > MAX_IMAGE_BYTES) {
+          res.status(413).json({ error: 'Image exceeds 15 MB limit', code: 'IMAGE_TOO_LARGE' });
+          return;
+        }
+
+        const reader = response.body.getReader();
+        const chunks: Uint8Array[] = [];
+        let total = 0;
+        let tooLarge = false;
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (!value) continue;
+          total += value.byteLength;
+          if (total > MAX_IMAGE_BYTES) {
+            tooLarge = true;
+            await reader.cancel().catch(() => {});
+            break;
+          }
+          chunks.push(value);
+        }
+        if (tooLarge) {
+          res.status(413).json({ error: 'Image exceeds 15 MB limit', code: 'IMAGE_TOO_LARGE' });
+          return;
+        }
+        if (total === 0) continue;
+
+        const payload = Buffer.concat(chunks.map((c) => Buffer.from(c)));
+        res.setHeader('Content-Type', rawContentType);
+        res.setHeader('Content-Length', String(payload.byteLength));
+        res.setHeader('Cache-Control', 'public, max-age=86400');
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        res.setHeader('Content-Security-Policy', 'sandbox');
+        res.status(200).send(payload);
+        return;
+      }
+
+      res.status(400).json({
+        error:
+          'Could not load image from Google Drive. Make sure sharing is set to "Anyone with the link" (Viewer) and the file is an image.',
+        code: 'DRIVE_IMAGE_UNAVAILABLE',
+      });
+    } catch (err) {
+      if (!res.headersSent) {
+        if ((err as Error).name === 'AbortError') {
+          res.status(504).json({ error: 'Timed out loading Google Drive image', code: 'TIMEOUT' });
+        } else {
+          res.status(502).json({ error: 'Failed to load Google Drive image', code: 'DRIVE_IMAGE_ERROR' });
+        }
+      }
+    } finally {
+      clearTimeout(timeout);
+    }
+  });
+
   app.use('/api/auth', authRouter);
   app.use('/api/admin', adminRouter);
   app.use('/api/handler', handlerRouter);

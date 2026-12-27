@@ -1,3 +1,5 @@
+import { extractGoogleDriveFileId } from '@cdc/shared';
+
 export const API_BASE = ((import.meta.env.VITE_API_URL as string | undefined) || '/api').replace(/\/+$/, '');
 
 // Origin used when resolving backend-hosted media paths like /api/uploads/audio/...
@@ -11,6 +13,16 @@ export function resolveMediaUrl(url?: string): string | undefined {
     return `${API_ORIGIN}${url}`;
   }
   return url;
+}
+
+export function resolveImageUrl(url?: string): string | undefined {
+  const trimmed = url?.trim();
+  if (!trimmed) return undefined;
+  const driveId = extractGoogleDriveFileId(trimmed);
+  if (driveId) {
+    return resolveMediaUrl(`/api/uploads/drive-image/${encodeURIComponent(driveId)}`);
+  }
+  return resolveMediaUrl(trimmed);
 }
 
 export class ApiError extends Error {

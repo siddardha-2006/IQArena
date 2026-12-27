@@ -34,17 +34,19 @@ import {
   QUESTION_TYPE_LABELS,
   STAGES,
   STAGE_CONFIG,
+  extractGoogleDriveFileId,
   type FillInBlankMode,
   type LeaderboardEntryDTO,
   type QuestionType,
   type Stage,
 } from '@cdc/shared';
 import { AppShell } from '../../layouts/AppShell';
-import { API_BASE, apiFetch, getExportUrl, resolveMediaUrl } from '../../lib/api';
+import { API_BASE, apiFetch, getExportUrl, resolveImageUrl, resolveMediaUrl } from '../../lib/api';
 import { formatCredits, makeIdempotencyKey } from '../../lib/cn';
 import { useGameStore } from '../../stores/gameStore';
 import { Badge, Button, Panel, StatCard } from '../../components/ui/Primitives';
 import { LeaderboardTable } from '../leaderboard/LeaderboardTable';
+import { BulkQuestionImportPanel } from './BulkQuestionImportPanel';
 
 type AdminTab = 'overview' | 'rooms' | 'handlers' | 'teams' | 'questions' | 'leaderboard' | 'logs';
 
@@ -159,6 +161,7 @@ export function AdminDashboard() {
   const [qMediaMode, setQMediaMode] = useState<FillInBlankMode>('TEXT');
   const [qText, setQText] = useState('');
   const [qImageUrl, setQImageUrl] = useState('');
+  const [imgPreviewStatus, setImgPreviewStatus] = useState<'idle' | 'loading' | 'loaded' | 'error'>('idle');
   const [qAudioUrl, setQAudioUrl] = useState('');
   const [qAudioName, setQAudioName] = useState('');
   const [uploadingAudio, setUploadingAudio] = useState(false);
@@ -222,6 +225,13 @@ export function AdminDashboard() {
     }, 5000);
     return () => window.clearInterval(id);
   }, [loadAll, loadQuestions, tab]);
+
+  const previewDriveFileId = extractGoogleDriveFileId(qImageUrl);
+  const previewImageSrc = resolveImageUrl(qImageUrl);
+
+  useEffect(() => {
+    setImgPreviewStatus(previewImageSrc ? 'loading' : 'idle');
+  }, [previewImageSrc]);
 
   useEffect(() => {
     if (tab === 'questions') loadQuestions();
@@ -1629,24 +1639,52 @@ export function AdminDashboard() {
               {/* Image URL Input + Preview (Image Based or Fill-in-Blank Image) */}
               {(qType === 'IMAGE_BASED' || (qType === 'FILL_IN_BLANK' && qMediaMode === 'IMAGE')) && (
                 <div className="space-y-3 rounded-2xl border border-white/80 bg-white/45 p-4 backdrop-blur-sm">
-                  <label className="block text-xs font-bold uppercase tracking-[0.12em] text-slate-800">
-                    Image URL <span className="text-rose-600">*</span>
-                  </label>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="block text-xs font-bold uppercase tracking-[0.12em] text-slate-800">
+                      Image URL / Google Drive Link <span className="text-rose-600">*</span>
+                    </label>
+                    {previewDriveFileId && (
+                      <Badge tone="primary">Google Drive link detected</Badge>
+                    )}
+                  </div>
                   <input
                     type="text"
                     required
                     value={qImageUrl}
                     onChange={(e) => setQImageUrl(e.target.value)}
-                    placeholder="https://example.com/question.jpg or /images/team-logo-example.jpg"
+                    placeholder="Paste direct image URL, /images/..., or public Google Drive share link"
                     className="liquid-glass-input w-full rounded-2xl px-3.5 py-2 text-sm text-slate-900 outline-none"
                   />
-                  {qImageUrl.trim() && (
-                    <div className="overflow-hidden rounded-xl border border-white/80 bg-slate-900/5 p-2">
-                      <img
-                        src={qImageUrl.trim()}
-                        alt="Question preview"
-                        className="mx-auto max-h-48 rounded-lg object-contain"
-                      />
+                  {previewImageSrc ? (
+                    <div className="space-y-2 overflow-hidden rounded-xl border border-white/80 bg-slate-900/5 p-3">
+                      {imgPreviewStatus === 'loading' && (
+                        <p className="text-center text-xs font-semibold text-slate-600">
+                          Loading image preview...
+                        </p>
+                      )}
+                      {imgPreviewStatus === 'error' ? (
+                        <div className="rounded-xl border border-rose-200/90 bg-rose-50/90 px-3 py-2 text-xs font-semibold text-rose-800">
+                          {previewDriveFileId
+                            ? 'Could not load preview from Google Drive. Make sure sharing is set to "Anyone with the link" (Viewer) and the file is an image.'
+                            : 'Could not load image preview from this URL. Make sure it points directly to an image (.jpg, .png, .webp, .gif) or a public Google Drive file.'}
+                        </div>
+                      ) : (
+                        <img
+                          key={previewImageSrc}
+                          src={previewImageSrc}
+                          alt="Question preview"
+                          referrerPolicy="no-referrer"
+                          onLoad={() => setImgPreviewStatus('loaded')}
+                          onError={() => setImgPreviewStatus('error')}
+                          className={`mx-auto max-h-48 rounded-lg object-contain ${
+                            imgPreviewStatus === 'loading' ? 'opacity-0 h-0' : 'opacity-100'
+                          }`}
+                        />
+                      )}
+                    </div>
+                  ) : (
+                    <div className="rounded-xl border border-dashed border-slate-300 bg-white/40 px-3 py-5 text-center text-xs font-medium text-slate-600">
+                      Live image preview will appear here after you paste an image URL or public Google Drive link.
                     </div>
                   )}
                 </div>
@@ -1794,6 +1832,15 @@ export function AdminDashboard() {
             </form>
           </Panel>
           </div>
+
+          <BulkQuestionImportPanel
+            disabled={busy}
+            onNotify={pushToast}
+            onImported={async () => {
+              await loadQuestions();
+              await loadAll();
+            }}
+          />
 
           <Panel
             title={`Question Bank (${questions.length} shown)`}
@@ -2058,8 +2105,9 @@ export function AdminDashboard() {
                   <p className="mt-2 font-bold text-slate-900">{q.text}</p>
                   {q.imageUrl && (
                     <img
-                      src={q.imageUrl}
+                      src={resolveImageUrl(q.imageUrl)}
                       alt="Question visual"
+                      referrerPolicy="no-referrer"
                       className="mt-2 max-h-36 rounded-xl border border-white/80 object-contain"
                     />
                   )}

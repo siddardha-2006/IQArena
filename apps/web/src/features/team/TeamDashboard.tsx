@@ -23,7 +23,7 @@ import {
   type TransactionDTO,
 } from '@cdc/shared';
 import { AppShell } from '../../layouts/AppShell';
-import { apiFetch, resolveMediaUrl } from '../../lib/api';
+import { apiFetch, resolveImageUrl, resolveMediaUrl } from '../../lib/api';
 import { cn, formatCredits, makeIdempotencyKey } from '../../lib/cn';
 import { connectSocket } from '../../lib/socket';
 import { useAuthStore } from '../../stores/authStore';
@@ -535,8 +535,9 @@ export function TeamDashboard() {
 
                   {activeAttempt.question.imageUrl && (
                     <img
-                      src={activeAttempt.question.imageUrl}
+                      src={resolveImageUrl(activeAttempt.question.imageUrl)}
                       alt="Question visual"
+                      referrerPolicy="no-referrer"
                       className="max-h-72 rounded-2xl object-contain shadow-lg"
                     />
                   )}
@@ -798,8 +799,9 @@ export function TeamDashboard() {
 
               {teamState.roomActiveAttempt.question.imageUrl && (
                 <img
-                  src={teamState.roomActiveAttempt.question.imageUrl}
+                  src={resolveImageUrl(teamState.roomActiveAttempt.question.imageUrl)}
                   alt="Question visual"
+                  referrerPolicy="no-referrer"
                   className="max-h-72 rounded-2xl object-contain shadow-lg"
                 />
               )}

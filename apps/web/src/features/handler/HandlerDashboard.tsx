@@ -23,7 +23,7 @@ import {
   type Stage,
 } from '@cdc/shared';
 import { AppShell } from '../../layouts/AppShell';
-import { apiFetch, resolveMediaUrl } from '../../lib/api';
+import { apiFetch, resolveImageUrl, resolveMediaUrl } from '../../lib/api';
 import { cn, formatCredits } from '../../lib/cn';
 import { connectSocket } from '../../lib/socket';
 import { useGameStore } from '../../stores/gameStore';
@@ -915,8 +915,9 @@ export function HandlerDashboard() {
 
                           {currentAttempt.imageUrl && (
                             <img
-                              src={currentAttempt.imageUrl}
+                              src={resolveImageUrl(currentAttempt.imageUrl)}
                               alt="Question visual"
+                              referrerPolicy="no-referrer"
                               className="max-h-56 rounded-2xl border border-white/80 object-contain shadow-lg"
                             />
                           )}
