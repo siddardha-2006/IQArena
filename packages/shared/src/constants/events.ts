@@ -15,6 +15,7 @@ export const SOCKET_EVENTS = {
   TIMER_STARTED: 'timer:started',
   LIFELINE_UPDATED: 'lifeline:updated',
   ANSWER_EVALUATED: 'answer:evaluated',
+  ANSWER_REVEALED: 'answer:revealed',
   WALLET_UPDATED: 'wallet:updated',
   LEADERBOARD_UPDATED: 'leaderboard:updated',
   ROOM_TURN: 'room:turn',

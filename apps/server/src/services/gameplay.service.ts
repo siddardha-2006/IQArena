@@ -3,11 +3,13 @@ import {
   calculateCorrectPayout,
   calculateSettlementReturn,
   evaluateAnswer,
+  getCorrectOptionLetter,
   getStageStakeRange,
   isValidPurchaseAmount,
   resolveQuestionDuration,
   selectFiftyFiftyRemovals,
   type ActiveAttemptDTO,
+  type AnswerRevealedDTO,
   type HandlerAttemptDTO,
   type HandlerRoomDTO,
   type LifelineType,
@@ -849,10 +851,12 @@ export async function activateLifeline(params: {
   actorUsername: string;
 }): Promise<{
   roomId: string;
+  teamName: string;
   attempt: ActiveAttemptDTO;
   walletBalance: number;
   refunded: boolean;
   serverTime: string;
+  reveal?: AnswerRevealedDTO;
 }> {
   const result = await runInTransaction(async (mongoSession) => {
     const attempt = await QuestionPurchaseModel.findById(params.attemptId).session(mongoSession);
@@ -1087,12 +1091,35 @@ export async function activateLifeline(params: {
     metadata: params.type === 'EXTRA_TIME' ? { extraSeconds: params.extraSeconds } : {},
   });
 
+  const serverTime = new Date().toISOString();
+  const teamDoc = await TeamModel.findById(result.attemptDoc.teamId).select('name').lean();
+  const teamName = teamDoc?.name ?? 'Team';
+  let reveal: AnswerRevealedDTO | undefined;
+  if (result.refunded) {
+    reveal = {
+      attemptId: result.attemptDoc._id.toString(),
+      teamId: result.attemptDoc.teamId.toString(),
+      teamName,
+      questionText: result.questionDoc.text,
+      outcome: 'SKIPPED',
+      correctOption: getCorrectOptionLetter(
+        result.questionDoc.options,
+        result.questionDoc.correctAnswer,
+      ),
+      correctAnswer: result.questionDoc.correctAnswer,
+      netChange: result.attemptDoc.netChange,
+      serverTime,
+    };
+  }
+
   return {
     roomId: result.roomId,
+    teamName,
     attempt: buildActiveAttemptDTO(result.attemptDoc, result.questionDoc, result.refunded),
     walletBalance: result.walletBalance,
     refunded: result.refunded,
-    serverTime: new Date().toISOString(),
+    serverTime,
+    reveal,
   };
 }
 
@@ -1108,6 +1135,7 @@ export async function submitAnswer(params: {
   walletBalance: number;
   outcome: 'ANSWERED_CORRECT' | 'ANSWERED_WRONG' | 'PENDING_REVIEW';
   serverTime: string;
+  reveal?: AnswerRevealedDTO;
 }> {
   const result = await runInTransaction(async (mongoSession) => {
     const attempt = await QuestionPurchaseModel.findById(params.attemptId).session(mongoSession);
@@ -1302,6 +1330,27 @@ export async function submitAnswer(params: {
     targetId: result.attemptDoc._id.toString(),
   });
 
+  const serverTime = new Date().toISOString();
+  let reveal: AnswerRevealedDTO | undefined;
+  if (result.outcome !== 'PENDING_REVIEW') {
+    const teamDoc = await TeamModel.findById(result.attemptDoc.teamId).select('name').lean();
+    reveal = {
+      attemptId: result.attemptDoc._id.toString(),
+      teamId: result.attemptDoc.teamId.toString(),
+      teamName: teamDoc?.name ?? 'Team',
+      questionText: result.questionDoc.text,
+      outcome: result.outcome,
+      correctOption: getCorrectOptionLetter(
+        result.questionDoc.options,
+        result.questionDoc.correctAnswer,
+      ),
+      correctAnswer: result.questionDoc.correctAnswer,
+      submittedAnswer: result.attemptDoc.answer ?? undefined,
+      netChange: result.attemptDoc.netChange,
+      serverTime,
+    };
+  }
+
   return {
     roomId: result.roomId,
     attempt: buildActiveAttemptDTO(
@@ -1311,7 +1360,8 @@ export async function submitAnswer(params: {
     ),
     walletBalance: result.walletBalance,
     outcome: result.outcome,
-    serverTime: new Date().toISOString(),
+    serverTime,
+    reveal,
   };
 }
 
@@ -1328,6 +1378,7 @@ export async function manualEvaluateAttempt(params: {
   teamId: string;
   attempt: ActiveAttemptDTO;
   walletBalance: number;
+  reveal: AnswerRevealedDTO;
 }> {
   const result = await runInTransaction(async (mongoSession) => {
     const attempt = await QuestionPurchaseModel.findById(params.attemptId).session(mongoSession);
@@ -1426,6 +1477,12 @@ export async function manualEvaluateAttempt(params: {
     metadata: params.note ? { note: params.note } : {},
   });
 
+  const teamDoc = await TeamModel.findById(result.teamId).select('name').lean();
+  const serverTime = new Date().toISOString();
+  const settledOutcome: 'ANSWERED_CORRECT' | 'ANSWERED_WRONG' = params.isCorrect
+    ? 'ANSWERED_CORRECT'
+    : 'ANSWERED_WRONG';
+
   return {
     roomId: result.roomId,
     teamId: result.teamId,
@@ -1435,6 +1492,21 @@ export async function manualEvaluateAttempt(params: {
       params.evaluatorRole === 'ADMIN',
     ),
     walletBalance: result.walletBalance,
+    reveal: {
+      attemptId: result.attemptDoc._id.toString(),
+      teamId: result.teamId,
+      teamName: teamDoc?.name ?? 'Team',
+      questionText: result.questionDoc.text,
+      outcome: settledOutcome,
+      correctOption: getCorrectOptionLetter(
+        result.questionDoc.options,
+        result.questionDoc.correctAnswer,
+      ),
+      correctAnswer: result.questionDoc.correctAnswer,
+      submittedAnswer: result.attemptDoc.answer ?? undefined,
+      netChange: result.attemptDoc.netChange,
+      serverTime,
+    },
   };
 }
 
@@ -1540,7 +1612,7 @@ export async function selectTurnTeam(params: {
  * Finds overdue ACTIVE attempts in RUNNING (non-paused) sessions and atomically marks them EXPIRED.
  */
 export async function expireOverdueAttempts(): Promise<
-  Array<{ roomId: string; teamId: string; attempt: ActiveAttemptDTO }>
+  Array<{ roomId: string; teamId: string; attempt: ActiveAttemptDTO; reveal: AnswerRevealedDTO }>
 > {
   const now = new Date();
   const runningSessions = await GameSessionModel.find({ status: 'RUNNING' })
@@ -1554,7 +1626,12 @@ export async function expireOverdueAttempts(): Promise<
     deadlineAt: { $lte: now },
   }).limit(50);
 
-  const expired: Array<{ roomId: string; teamId: string; attempt: ActiveAttemptDTO }> = [];
+  const expired: Array<{
+    roomId: string;
+    teamId: string;
+    attempt: ActiveAttemptDTO;
+    reveal: AnswerRevealedDTO;
+  }> = [];
 
   for (const att of overdue) {
     const updated = await QuestionPurchaseModel.findOneAndUpdate(
@@ -1571,13 +1648,28 @@ export async function expireOverdueAttempts(): Promise<
     );
     if (!updated) continue;
 
-    const q = await QuestionModel.findById(updated.questionId).select('+correctAnswer +explanation');
+    const [q, teamDoc] = await Promise.all([
+      QuestionModel.findById(updated.questionId).select('+correctAnswer +explanation'),
+      TeamModel.findById(updated.teamId).select('name').lean(),
+    ]);
     if (!q) continue;
 
+    const serverTime = new Date().toISOString();
     expired.push({
       roomId: updated.roomId.toString(),
       teamId: updated.teamId.toString(),
       attempt: buildActiveAttemptDTO(updated, q, true),
+      reveal: {
+        attemptId: updated._id.toString(),
+        teamId: updated.teamId.toString(),
+        teamName: teamDoc?.name ?? 'Team',
+        questionText: q.text,
+        outcome: 'EXPIRED',
+        correctOption: getCorrectOptionLetter(q.options, q.correctAnswer),
+        correctAnswer: q.correctAnswer,
+        netChange: updated.netChange,
+        serverTime,
+      },
     });
 
     // Turn complete: clear handler selection so handler picks the next team

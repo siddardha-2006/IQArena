@@ -18,6 +18,7 @@ import {
 import { getLeaderboard } from '../services/leaderboard.service.js';
 import { controlRoomSession } from '../services/session.service.js';
 import {
+  emitAnswerRevealed,
   emitHandlerSnapshot,
   emitLeaderboardUpdate,
   emitRoomStatus,
@@ -169,11 +170,13 @@ handlerRouter.post(
         netChange: req.body.isCorrect ? result.attempt.potentialProfit : -result.attempt.purchaseAmount,
         serverTime: new Date().toISOString(),
       });
+      emitAnswerRevealed(result.roomId, result.reveal);
       await emitHandlerSnapshot(result.roomId);
       await emitLeaderboardUpdate(result.roomId);
     }
 
-    res.json(result);
+    const { reveal: _reveal, ...responsePayload } = result;
+    res.json(responsePayload);
   }),
 );
 

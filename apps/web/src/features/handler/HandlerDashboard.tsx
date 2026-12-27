@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
 import {
   ArrowLeft,
   CheckCircle2,
@@ -11,6 +12,7 @@ import {
   Square,
   Trophy,
   Users,
+  X,
   XCircle,
   Zap,
 } from 'lucide-react';
@@ -18,8 +20,10 @@ import {
   SOCKET_EVENTS,
   STAGES,
   STAGE_CONFIG,
+  type AnswerRevealedDTO,
   type HandlerAttemptDTO,
   type HandlerRoomDTO,
+  type LifelineType,
   type Stage,
 } from '@cdc/shared';
 import { AppShell } from '../../layouts/AppShell';
@@ -29,6 +33,10 @@ import { connectSocket } from '../../lib/socket';
 import { useGameStore } from '../../stores/gameStore';
 import { Badge, Button, Panel } from '../../components/ui/Primitives';
 import { CountdownTimer } from '../../components/ui/CountdownTimer';
+import {
+  LifelineAlertPill,
+  type LiveLifelineAlert,
+} from '../../components/ui/LifelineAlertPill';
 import { VictoryCheerOverlay } from '../../components/ui/VictoryCheerOverlay';
 import { WrongEarthquakeOverlay } from '../../components/ui/WrongEarthquakeOverlay';
 import { LeaderboardTable } from '../leaderboard/LeaderboardTable';
@@ -41,6 +49,91 @@ interface CardReaction {
   style: 0 | 1 | 2;
   label: string;
   key: string;
+}
+
+interface HandlerAnswerCard {
+  teamId: string;
+  attemptId: string;
+  outcome: AnswerRevealedDTO['outcome'];
+  correctOption?: string;
+  correctAnswer: string;
+}
+
+function TeamAnswerPopover({
+  card,
+  align,
+  onDismiss,
+}: {
+  card: HandlerAnswerCard | null;
+  align: 'left' | 'center' | 'right';
+  onDismiss: () => void;
+}) {
+  const accentClass =
+    card?.outcome === 'ANSWERED_CORRECT'
+      ? 'border-t-emerald-500 border-emerald-200/90 bg-emerald-50/95'
+      : card?.outcome === 'SKIPPED'
+        ? 'border-t-amber-500 border-amber-200/90 bg-amber-50/95'
+        : 'border-t-rose-500 border-rose-200/90 bg-rose-50/95';
+  const statusText =
+    card?.outcome === 'ANSWERED_CORRECT'
+      ? 'Right'
+      : card?.outcome === 'SKIPPED'
+        ? 'Skipped'
+        : card?.outcome === 'EXPIRED'
+          ? 'Time Up'
+          : 'Wrong';
+  const statusColor =
+    card?.outcome === 'ANSWERED_CORRECT'
+      ? 'text-emerald-800'
+      : card?.outcome === 'SKIPPED'
+        ? 'text-amber-900'
+        : 'text-rose-800';
+  const answerHeading = card
+    ? card.correctOption
+      ? `Correct Answer : ${card.correctOption} : ${card.correctAnswer}`
+      : `Correct Answer : ${card.correctAnswer}`
+    : '';
+
+  return (
+    <AnimatePresence>
+      {card && (
+        <motion.div
+          key={card.attemptId}
+          initial={{ opacity: 0, y: -6, scale: 0.96 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          exit={{ opacity: 0, y: -4, scale: 0.97 }}
+          transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+          data-quake-ignore
+          className={cn(
+            'absolute top-full z-40 mt-2 w-[232px] max-w-[85vw] rounded-xl border border-t-[3px] px-3 py-2 text-left shadow-[0_14px_30px_-10px_rgba(15,23,42,0.32)] backdrop-blur-md',
+            accentClass,
+            align === 'left'
+              ? 'left-0'
+              : align === 'right'
+                ? 'right-0'
+                : 'left-1/2 -translate-x-1/2',
+          )}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className={cn('text-[10px] font-extrabold uppercase tracking-wider', statusColor)}>
+              {statusText}
+            </span>
+            <button
+              type="button"
+              onClick={onDismiss}
+              aria-label="Dismiss answer"
+              className="rounded-md p-0.5 text-slate-500 transition hover:bg-white/70 hover:text-slate-900"
+            >
+              <X className="h-3 w-3" />
+            </button>
+          </div>
+          <p className="mt-1 break-words text-xs font-extrabold leading-snug text-slate-900">
+            {answerHeading}
+          </p>
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
 }
 
 const WIN_LABELS = ['CORRECT'];
@@ -332,6 +425,9 @@ export function HandlerDashboard() {
     loss: number;
   } | null>(null);
   const [cardReaction, setCardReaction] = useState<CardReaction | null>(null);
+  const [answerCard, setAnswerCard] = useState<HandlerAnswerCard | null>(null);
+  const [lifelineAlert, setLifelineAlert] = useState<LiveLifelineAlert | null>(null);
+  const revealTimersRef = useRef<number[]>([]);
   const selectSeqRef = useRef(0);
   const inFlightClicksRef = useRef(0);
   const latestTurnVersionRef = useRef(0);
@@ -405,6 +501,68 @@ export function HandlerDashboard() {
       }, delayMs);
     };
 
+    const onAnswerRevealed = (payload: AnswerRevealedDTO) => {
+      if (!payload.attemptId || !payload.teamId || !payload.correctAnswer) return;
+      const reducedMotion =
+        typeof window !== 'undefined' &&
+        window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+      const delayMs =
+        payload.outcome === 'ANSWERED_CORRECT'
+          ? 3650
+          : payload.outcome === 'SKIPPED'
+            ? 0
+            : reducedMotion
+              ? 2450
+              : 4250;
+
+      const showTimer = window.setTimeout(() => {
+        setAnswerCard({
+          teamId: payload.teamId,
+          attemptId: payload.attemptId,
+          outcome: payload.outcome,
+          correctOption: payload.correctOption,
+          correctAnswer: payload.correctAnswer,
+        });
+        const hideTimer = window.setTimeout(() => {
+          setAnswerCard((prev) => (prev?.attemptId === payload.attemptId ? null : prev));
+        }, 9000);
+        revealTimersRef.current.push(hideTimer);
+      }, delayMs);
+      revealTimersRef.current.push(showTimer);
+    };
+
+    const onLifelineUpdated = (payload: {
+      teamId?: string;
+      teamName?: string;
+      attemptId?: string;
+      type?: LifelineType;
+      extraTimeSeconds?: number;
+    }) => {
+      if (!payload.teamId || !payload.attemptId || !payload.type) return;
+      const currentTeams = useGameStore.getState().handlerState?.teams ?? [];
+      const teamName =
+        payload.teamName ||
+        currentTeams.find((t) => t.id === payload.teamId)?.name ||
+        'Active team';
+      const alertKey = `${payload.attemptId}-${payload.type}`;
+      setLifelineAlert({
+        key: alertKey,
+        attemptId: payload.attemptId,
+        teamId: payload.teamId,
+        teamName,
+        type: payload.type,
+        extraTimeSeconds: payload.extraTimeSeconds,
+      });
+
+      // Keep 50-50 / Extra Time visible until the question ends; auto-clear Skip after 4.5s
+      if (payload.type === 'SKIP') {
+        const timer = window.setTimeout(() => {
+          setLifelineAlert((prev) => (prev?.key === alertKey ? null : prev));
+        }, 4500);
+        revealTimersRef.current.push(timer);
+      }
+    };
+
     const onAnswerEvaluated = (payload: {
       teamId?: string;
       attemptId?: string;
@@ -440,13 +598,19 @@ export function HandlerDashboard() {
     socket.on('disconnect', onDisconnect);
     socket.on(SOCKET_EVENTS.ROOM_STATE, onRoomState);
     socket.on(SOCKET_EVENTS.ANSWER_EVALUATED, onAnswerEvaluated);
+    socket.on(SOCKET_EVENTS.ANSWER_REVEALED, onAnswerRevealed);
+    socket.on(SOCKET_EVENTS.LIFELINE_UPDATED, onLifelineUpdated);
     if (socket.connected) setConnected(true);
 
     return () => {
+      revealTimersRef.current.forEach((id) => window.clearTimeout(id));
+      revealTimersRef.current = [];
       socket.off('connect', onConnect);
       socket.off('disconnect', onDisconnect);
       socket.off(SOCKET_EVENTS.ROOM_STATE, onRoomState);
       socket.off(SOCKET_EVENTS.ANSWER_EVALUATED, onAnswerEvaluated);
+      socket.off(SOCKET_EVENTS.ANSWER_REVEALED, onAnswerRevealed);
+      socket.off(SOCKET_EVENTS.LIFELINE_UPDATED, onLifelineUpdated);
     };
   }, [loadRoom, setConnected, applyHandlerState]);
 
@@ -598,6 +762,12 @@ export function HandlerDashboard() {
   } = handlerState;
   const onlineCount = teams.filter((t) => t.isOnline).length;
   const currentAttempt = activeAttempts[0] ?? null;
+  const activeLifelineAlert =
+    lifelineAlert &&
+    ((currentAttempt && lifelineAlert.attemptId === currentAttempt.id) ||
+      lifelineAlert.type === 'SKIP')
+      ? lifelineAlert
+      : null;
   const selectedTeam =
     !currentAttempt && session?.selectedTeamId
       ? teams.find((t) => t.id === session.selectedTeamId) ?? null
@@ -784,24 +954,39 @@ export function HandlerDashboard() {
 
       {/* LIVE ARENA VIEW (ONLY 12 EQUAL CARDS + CENTER STAGE) */}
       {view === 'arena' && (
-        <div className="space-y-6">
+        <div className="space-y-6 pb-20">
           <section className="space-y-3">
             {/* Compact 12-card perimeter ring around a LARGE center stage */}
             {/* TOP SIDE — 4 identical compact cards centered above the stage */}
             <div className="grid grid-cols-2 gap-3 lg:grid-cols-6">
               <div className="hidden lg:block" aria-hidden="true" />
               <div className="col-span-2 grid grid-cols-2 gap-3 sm:grid-cols-4 lg:col-span-4">
-                {topSlots.map((slot) => (
-                  <div key={`top-${slot.slotNumber}`} data-quake-piece>
-                    <ArenaTeamCard
-                      slot={slot}
-                      clockOffsetMs={clockOffsetMs}
-                      isPaused={Boolean(session?.isPaused)}
-                      canSelect={canSelectTeam}
-                      onSelect={handleSelectTeam}
-                    />
-                  </div>
-                ))}
+                {topSlots.map((slot) => {
+                  const card =
+                    !slot.empty && !slot.activeAttempt && answerCard?.teamId === slot.team.id
+                      ? answerCard
+                      : null;
+                  return (
+                    <div
+                      key={`top-${slot.slotNumber}`}
+                      data-quake-piece
+                      className={cn('relative', card && 'z-40')}
+                    >
+                      <ArenaTeamCard
+                        slot={slot}
+                        clockOffsetMs={clockOffsetMs}
+                        isPaused={Boolean(session?.isPaused)}
+                        canSelect={canSelectTeam}
+                        onSelect={handleSelectTeam}
+                      />
+                      <TeamAnswerPopover
+                        card={card}
+                        align="center"
+                        onDismiss={() => setAnswerCard(null)}
+                      />
+                    </div>
+                  );
+                })}
               </div>
               <div className="hidden lg:block" aria-hidden="true" />
             </div>
@@ -810,17 +995,32 @@ export function HandlerDashboard() {
             <div className="grid grid-cols-1 gap-3 lg:grid-cols-6 lg:items-stretch">
               {/* LEFT SIDE — 2 compact cards */}
               <div className="grid grid-cols-2 gap-3 lg:col-span-1 lg:grid-cols-1 lg:content-around">
-                {leftSlots.map((slot) => (
-                  <div key={`left-${slot.slotNumber}`} data-quake-piece>
-                    <ArenaTeamCard
-                      slot={slot}
-                      clockOffsetMs={clockOffsetMs}
-                      isPaused={Boolean(session?.isPaused)}
-                      canSelect={canSelectTeam}
-                      onSelect={handleSelectTeam}
-                    />
-                  </div>
-                ))}
+                {leftSlots.map((slot) => {
+                  const card =
+                    !slot.empty && !slot.activeAttempt && answerCard?.teamId === slot.team.id
+                      ? answerCard
+                      : null;
+                  return (
+                    <div
+                      key={`left-${slot.slotNumber}`}
+                      data-quake-piece
+                      className={cn('relative', card && 'z-40')}
+                    >
+                      <ArenaTeamCard
+                        slot={slot}
+                        clockOffsetMs={clockOffsetMs}
+                        isPaused={Boolean(session?.isPaused)}
+                        canSelect={canSelectTeam}
+                        onSelect={handleSelectTeam}
+                      />
+                      <TeamAnswerPopover
+                        card={card}
+                        align="left"
+                        onDismiss={() => setAnswerCard(null)}
+                      />
+                    </div>
+                  );
+                })}
               </div>
 
               {/* HUGE CENTER ARENA STAGE — Open Floating Canvas */}
@@ -974,12 +1174,9 @@ export function HandlerDashboard() {
                               <Sparkles className="h-3.5 w-3.5" /> Win Return{' '}
                               {formatCredits(currentAttempt.potentialReturn)}
                             </Badge>
-                            {currentAttempt.lifelinesUsed.length > 0 && (
-                              <Badge tone="purple" className="px-3 py-1 text-xs">
-                                Lifelines: {currentAttempt.lifelinesUsed.join(', ')}
-                              </Badge>
-                            )}
                           </div>
+
+                          <LifelineAlertPill alert={activeLifelineAlert} />
                         </div>
                       </div>
                     ) : selectedTeam ? (
@@ -1023,6 +1220,11 @@ export function HandlerDashboard() {
                             ? 'Only the team you select can buy one question. Once they answer, skip, or expire, you can pick the next team.'
                             : 'Use the room controls above to start the game or switch stages.'}
                         </p>
+                        {activeLifelineAlert && (
+                          <div className="mt-5">
+                            <LifelineAlertPill alert={activeLifelineAlert} />
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>
@@ -1031,17 +1233,32 @@ export function HandlerDashboard() {
 
               {/* RIGHT SIDE — 2 compact cards */}
               <div className="grid grid-cols-2 gap-3 lg:col-span-1 lg:grid-cols-1 lg:content-around">
-                {rightSlots.map((slot) => (
-                  <div key={`right-${slot.slotNumber}`} data-quake-piece>
-                    <ArenaTeamCard
-                      slot={slot}
-                      clockOffsetMs={clockOffsetMs}
-                      isPaused={Boolean(session?.isPaused)}
-                      canSelect={canSelectTeam}
-                      onSelect={handleSelectTeam}
-                    />
-                  </div>
-                ))}
+                {rightSlots.map((slot) => {
+                  const card =
+                    !slot.empty && !slot.activeAttempt && answerCard?.teamId === slot.team.id
+                      ? answerCard
+                      : null;
+                  return (
+                    <div
+                      key={`right-${slot.slotNumber}`}
+                      data-quake-piece
+                      className={cn('relative', card && 'z-40')}
+                    >
+                      <ArenaTeamCard
+                        slot={slot}
+                        clockOffsetMs={clockOffsetMs}
+                        isPaused={Boolean(session?.isPaused)}
+                        canSelect={canSelectTeam}
+                        onSelect={handleSelectTeam}
+                      />
+                      <TeamAnswerPopover
+                        card={card}
+                        align="right"
+                        onDismiss={() => setAnswerCard(null)}
+                      />
+                    </div>
+                  );
+                })}
               </div>
             </div>
 
@@ -1049,17 +1266,32 @@ export function HandlerDashboard() {
             <div className="grid grid-cols-2 gap-3 lg:grid-cols-6">
               <div className="hidden lg:block" aria-hidden="true" />
               <div className="col-span-2 grid grid-cols-2 gap-3 sm:grid-cols-4 lg:col-span-4">
-                {bottomSlots.map((slot) => (
-                  <div key={`bottom-${slot.slotNumber}`} data-quake-piece>
-                    <ArenaTeamCard
-                      slot={slot}
-                      clockOffsetMs={clockOffsetMs}
-                      isPaused={Boolean(session?.isPaused)}
-                      canSelect={canSelectTeam}
-                      onSelect={handleSelectTeam}
-                    />
-                  </div>
-                ))}
+                {bottomSlots.map((slot) => {
+                  const card =
+                    !slot.empty && !slot.activeAttempt && answerCard?.teamId === slot.team.id
+                      ? answerCard
+                      : null;
+                  return (
+                    <div
+                      key={`bottom-${slot.slotNumber}`}
+                      data-quake-piece
+                      className={cn('relative', card && 'z-40')}
+                    >
+                      <ArenaTeamCard
+                        slot={slot}
+                        clockOffsetMs={clockOffsetMs}
+                        isPaused={Boolean(session?.isPaused)}
+                        canSelect={canSelectTeam}
+                        onSelect={handleSelectTeam}
+                      />
+                      <TeamAnswerPopover
+                        card={card}
+                        align="center"
+                        onDismiss={() => setAnswerCard(null)}
+                      />
+                    </div>
+                  );
+                })}
               </div>
               <div className="hidden lg:block" aria-hidden="true" />
             </div>

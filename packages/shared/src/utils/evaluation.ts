@@ -5,6 +5,21 @@ export function normalizeTextAnswer(value: string): string {
   return value.trim().toLowerCase().replace(/\s+/g, ' ');
 }
 
+/**
+ * Returns the option letter ("A".."D") matching correctAnswer for option-based questions,
+ * or undefined for questions without options (e.g. Fill in the Blank).
+ */
+export function getCorrectOptionLetter(
+  options: readonly string[] | undefined,
+  correctAnswer: string,
+): string | undefined {
+  if (!options || options.length === 0) return undefined;
+  const target = normalizeTextAnswer(correctAnswer);
+  if (!target) return undefined;
+  const idx = options.findIndex((opt) => normalizeTextAnswer(opt) === target);
+  return idx >= 0 ? String.fromCharCode(65 + idx) : undefined;
+}
+
 export interface EvaluationInput {
   type: QuestionType;
   submittedAnswer: string;

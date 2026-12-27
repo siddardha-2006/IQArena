@@ -75,6 +75,19 @@ export interface RoomActiveTurnDTO {
   durationSeconds?: number;
 }
 
+export interface AnswerRevealedDTO {
+  attemptId: string;
+  teamId: string;
+  teamName: string;
+  questionText: string;
+  outcome: 'ANSWERED_CORRECT' | 'ANSWERED_WRONG' | 'SKIPPED' | 'EXPIRED';
+  correctOption?: string;
+  correctAnswer: string;
+  submittedAnswer?: string;
+  netChange: number;
+  serverTime: string;
+}
+
 export interface RevealedQuestionDTO {
   id: string;
   stage: Stage;

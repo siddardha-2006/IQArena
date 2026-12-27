@@ -8,6 +8,7 @@ import {
   socketLifelineSchema,
   socketPurchaseSchema,
   socketRoomName,
+  type AnswerRevealedDTO,
 } from '@cdc/shared';
 import { AUTH_COOKIE_NAME, CLIENT_ORIGINS, env } from '../config/env.js';
 import { logger } from '../config/logger.js';
@@ -91,6 +92,11 @@ export async function emitStageChange(roomId: string, stage: string): Promise<vo
     serverTime: new Date().toISOString(),
   });
   await emitHandlerSnapshot(roomId);
+}
+
+export function emitAnswerRevealed(roomId: string, payload: AnswerRevealedDTO): void {
+  if (!ioInstance) return;
+  ioInstance.to(socketRoomName.room(roomId)).emit(SOCKET_EVENTS.ANSWER_REVEALED, payload);
 }
 
 const handlerSnapshotSeq = new Map<string, number>();
@@ -312,8 +318,10 @@ export async function initSocketServer(httpServer: http.Server): Promise<SocketI
       // Also notify room spectators so 50-50 removals and extended timer mirror live
       io.to(socketRoomName.room(res.roomId)).emit(SOCKET_EVENTS.LIFELINE_UPDATED, {
         teamId: data.teamId,
+        teamName: res.teamName,
         attemptId: res.attempt.id,
         type: parsed.type,
+        extraTimeSeconds: res.attempt.extraTimeSeconds,
         removedOptions: res.attempt.removedOptions,
         deadlineAt: res.attempt.deadlineAt,
         durationSeconds: res.attempt.durationSeconds,
@@ -333,11 +341,13 @@ export async function initSocketServer(httpServer: http.Server): Promise<SocketI
             activeTurn: null,
             serverTime: res.serverTime,
           });
+          if (res.reveal) emitAnswerRevealed(res.roomId, res.reveal);
           await emitLeaderboardUpdate(res.roomId);
         }
         await emitHandlerSnapshot(res.roomId);
 
-        if (typeof ack === 'function') ack({ ok: true, ...res });
+        const { reveal: _reveal, ...ackPayload } = res;
+        if (typeof ack === 'function') ack({ ok: true, ...ackPayload });
       } catch (err) {
         if (typeof ack === 'function') ack({ ok: false, error: (err as Error).message });
       }
@@ -375,10 +385,12 @@ export async function initSocketServer(httpServer: http.Server): Promise<SocketI
           activeTurn: null,
           serverTime: res.serverTime,
         });
+        if (res.reveal) emitAnswerRevealed(res.roomId, res.reveal);
         await emitHandlerSnapshot(res.roomId);
         await emitLeaderboardUpdate(res.roomId);
 
-        if (typeof ack === 'function') ack({ ok: true, ...res });
+        const { reveal: _reveal, ...ackPayload } = res;
+        if (typeof ack === 'function') ack({ ok: true, ...ackPayload });
       } catch (err) {
         if (typeof ack === 'function') ack({ ok: false, error: (err as Error).message });
       }
@@ -420,6 +432,7 @@ export async function initSocketServer(httpServer: http.Server): Promise<SocketI
           activeTurn: null,
           serverTime: new Date().toISOString(),
         });
+        emitAnswerRevealed(item.roomId, item.reveal);
         await emitHandlerSnapshot(item.roomId);
         await emitLeaderboardUpdate(item.roomId);
       }

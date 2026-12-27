@@ -11,18 +11,35 @@ interface WrongEarthquakeOverlayProps {
   subtitle?: string | null;
 }
 
-const RUBBLE_COLORS = ['#E11D48', '#BE123C', '#475569', '#1E293B', '#FB7185', '#FFFDF9'];
+const RUBBLE_COLORS = ['#E11D48', '#BE123C', '#9F1239', '#475569', '#1E293B', '#FB7185'];
+const FLOOR_DUST_COLORS = [
+  'rgba(226,232,240,0.68)',
+  'rgba(203,213,225,0.6)',
+  'rgba(254,205,211,0.52)',
+  'rgba(148,163,184,0.45)',
+];
 
 interface RubbleSpec {
   id: number;
   color: string;
   size: number;
   isDust: boolean;
-  startX: number;
+  startXRatio: number; // -0.5..0.5 of viewport width
   driftX: number;
   delay: number;
   duration: number;
   rot: number;
+  shape: 'rect' | 'tri' | 'shard';
+}
+
+interface FloorPuffSpec {
+  id: number;
+  xPct: number;
+  size: number;
+  driftX: number;
+  riseY: number;
+  delay: number;
+  color: string;
 }
 
 const ATOMIC_TAGS = new Set([
@@ -41,20 +58,35 @@ const ATOMIC_TAGS = new Set([
   'TR',
 ]);
 
+const MAX_FALL_PIECES = 64;
+
 /**
- * Recursively gathers visible, non-overlapping UI elements inside the given roots
- * so every single item on the page falls independently to the ground without double-transforms.
+ * Deterministic PRNG so debris & tremor harmonics look organic yet stay balanced across viewports.
  */
-function collectFallingElements(roots: Element[]): (HTMLElement | SVGElement)[] {
+function createRng(seed: number) {
+  let state = (seed * 1664525 + 1013904223) >>> 0;
+  return () => {
+    state = (state * 1664525 + 1013904223) >>> 0;
+    return state / 4294967296;
+  };
+}
+
+/**
+ * Gathers visible, non-overlapping on-screen UI elements so pieces drop cleanly under gravity
+ * without transforming off-screen DOM nodes or double-transforming nested children.
+ */
+function collectFallingElements(roots: Element[], vw: number, vh: number): (HTMLElement | SVGElement)[] {
   const result: (HTMLElement | SVGElement)[] = [];
   const seen = new Set<Element>();
 
-  const hasVisibleContent = (el: Element) => {
+  const isVisibleInViewport = (el: Element) => {
     const r = el.getBoundingClientRect();
-    return r.width >= 8 && r.height >= 8;
+    if (r.width < 10 || r.height < 10) return false;
+    return r.bottom > 0 && r.top < vh && r.right > 0 && r.left < vw;
   };
 
   const visit = (node: Element) => {
+    if (result.length >= MAX_FALL_PIECES) return;
     if (!(node instanceof HTMLElement) && !(node instanceof SVGElement)) return;
     if (seen.has(node)) return;
     if (node.getAttribute('aria-hidden') === 'true') return;
@@ -65,9 +97,18 @@ function collectFallingElements(roots: Element[]): (HTMLElement | SVGElement)[] 
       return;
     }
 
-    // Explicit intact unit (e.g. a 3D Gift Box wrapper or a complete ArenaTeamCard)
+    // Keep explicit cohesive units intact (GiftBoxTile, ArenaTeamCard, etc.)
     if (node.hasAttribute('data-quake-piece')) {
-      if (hasVisibleContent(node)) {
+      if (isVisibleInViewport(node)) {
+        seen.add(node);
+        result.push(node);
+      }
+      return;
+    }
+
+    // Keep sticky side panels intact so they don't break into orphaned icons
+    if (node.tagName.toUpperCase() === 'ASIDE') {
+      if (isVisibleInViewport(node)) {
         seen.add(node);
         result.push(node);
       }
@@ -76,25 +117,14 @@ function collectFallingElements(roots: Element[]): (HTMLElement | SVGElement)[] 
 
     const upperTag = node.tagName.toUpperCase();
 
-    // SVG icon / logo — fall as a single intact emblem
-    if (upperTag === 'SVG') {
-      if (hasVisibleContent(node)) {
+    if (upperTag === 'SVG' || ATOMIC_TAGS.has(upperTag)) {
+      if (isVisibleInViewport(node)) {
         seen.add(node);
         result.push(node);
       }
       return;
     }
 
-    // Atomic interactive/content element — treat as a single falling piece
-    if (ATOMIC_TAGS.has(upperTag)) {
-      if (hasVisibleContent(node)) {
-        seen.add(node);
-        result.push(node);
-      }
-      return;
-    }
-
-    // Visual leaf pill / badge / card with no children
     const hasChildren = node.children.length > 0;
     const hasBgOrBorder =
       (style.backgroundColor &&
@@ -104,19 +134,48 @@ function collectFallingElements(roots: Element[]): (HTMLElement | SVGElement)[] 
 
     if (!hasChildren) {
       const text = (node.textContent || '').trim();
-      if ((text.length > 0 || hasBgOrBorder) && hasVisibleContent(node)) {
+      if ((text.length > 0 || hasBgOrBorder) && isVisibleInViewport(node)) {
         seen.add(node);
         result.push(node);
       }
       return;
     }
 
-    // Recurse into children so inner items break apart individually
     Array.from(node.children).forEach(visit);
   };
 
   roots.forEach((root) => Array.from(root.children).forEach(visit));
   return result;
+}
+
+/**
+ * Generates an organic multi-axis seismic waveform:
+ * - P-wave onset tremor (subtle rising build)
+ * - Violent S-wave jolt (peak right at the WRONG collision)
+ * - Low-frequency rolling exponential decay
+ */
+function buildSeismicSteps(
+  rng: () => number,
+  options: { count: number; peakX: number; peakY: number; peakRot: number; peakAtRatio: number },
+) {
+  const steps: Array<{ x: number; y: number; rotation: number }> = [];
+  for (let i = 0; i < options.count; i++) {
+    const t = i / Math.max(1, options.count - 1);
+    const envelope =
+      t < options.peakAtRatio
+        ? 0.25 + 0.75 * (t / Math.max(0.01, options.peakAtRatio))
+        : Math.exp(-3.4 * (t - options.peakAtRatio));
+    // Mix dual-frequency sine harmonics + small stochastic noise for realistic ground sway
+    const hx = Math.sin(i * 2.15) * 0.7 + Math.sin(i * 4.7) * 0.3;
+    const hy = Math.cos(i * 1.85) * 0.65 + (rng() - 0.5) * 0.7;
+    const hr = Math.sin(i * 1.6 + 0.8) * 0.75 + (rng() - 0.5) * 0.5;
+    steps.push({
+      x: hx * options.peakX * envelope,
+      y: hy * options.peakY * envelope,
+      rotation: hr * options.peakRot * envelope,
+    });
+  }
+  return steps;
 }
 
 export function WrongEarthquakeOverlay({
@@ -136,22 +195,35 @@ export function WrongEarthquakeOverlay({
     return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   }, []);
 
-  const rubble = useMemo<RubbleSpec[]>(
-    () =>
-      Array.from({ length: 72 }, (_, i) => ({
+  const { rubble, floorPuffs } = useMemo(() => {
+    const rng = createRng(seed + 17);
+    const shapes: RubbleSpec['shape'][] = ['rect', 'tri', 'shard'];
+    const rubbleList: RubbleSpec[] = Array.from({ length: 56 }, (_, i) => {
+      const isDust = i % 5 === 0;
+      return {
         id: i,
         color: RUBBLE_COLORS[i % RUBBLE_COLORS.length],
-        size: i % 5 === 0 ? 18 : i % 3 === 0 ? 13 : 9,
-        isDust: i % 6 === 0,
-        startX: (Math.random() - 0.5) * 96,
-        driftX: (Math.random() - 0.5) * 140,
-        delay: Math.random() * 0.72,
-        duration: 1.5 + Math.random() * 1.1,
-        rot: (Math.random() > 0.5 ? 1 : -1) * (240 + Math.random() * 380),
-      })),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [seed],
-  );
+        size: isDust ? 18 + rng() * 14 : i % 3 === 0 ? 11 + rng() * 5 : 6 + rng() * 4,
+        isDust,
+        startXRatio: rng() - 0.5,
+        driftX: (rng() - 0.5) * 180,
+        delay: 0.28 + rng() * 0.75,
+        duration: isDust ? 1.7 + rng() * 0.8 : 0.95 + rng() * 0.7,
+        rot: (rng() > 0.5 ? 1 : -1) * (180 + rng() * 420),
+        shape: shapes[i % shapes.length],
+      };
+    });
+    const puffList: FloorPuffSpec[] = Array.from({ length: 18 }, (_, i) => ({
+      id: i,
+      xPct: 4 + (i / 17) * 92 + (rng() - 0.5) * 4,
+      size: 44 + rng() * 54,
+      driftX: (rng() - 0.5) * 90,
+      riseY: -(26 + rng() * 48),
+      delay: 0.72 + rng() * 0.55,
+      color: FLOOR_DUST_COLORS[i % FLOOR_DUST_COLORS.length],
+    }));
+    return { rubble: rubbleList, floorPuffs: puffList };
+  }, [seed]);
 
   useEffect(() => {
     if (!triggerKey || triggerKey === lastTriggerRef.current) return;
@@ -159,39 +231,43 @@ export function WrongEarthquakeOverlay({
     setSeed((s) => s + 1);
     setActive(true);
 
+    // Keep exact 4200ms runtime (2400ms reduced-motion) synchronized with Handler/Team answer reveals
     const timer = window.setTimeout(() => {
       setActive(false);
     }, reducedMotion ? 2400 : 4200);
     return () => window.clearTimeout(timer);
   }, [triggerKey, reducedMotion]);
 
-  // Play synchronized earthquake + word slam + buzzer + ground thud + reassembly soundscape
+  // Play synchronized seismic rumble, slam, buzzer, floor thuds & reassembly soundscape
   useEffect(() => {
     if (!active || seed === 0) return;
     playWrongSfx({ subtle: reducedMotion });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active, seed]);
 
-  // Real whole-page Earthquake + Every Element Falls to Ground + Reassembles back to exact place
+  // Synchronized 4-act seismic physics sequence with clean transition lock & guaranteed restore
   useEffect(() => {
     if (!active || reducedMotion || !overlayRef.current) return;
 
     const root = overlayRef.current;
     const vw = window.innerWidth;
     const vh = window.innerHeight;
+    const rng = createRng(seed * 97 + 31);
     let frameId = 0;
     let masterTl: gsap.core.Timeline | null = null;
+    let tiltReady = false;
+    let isReassembling = false;
     let quakeTargets: HTMLElement[] = [];
     let fallPieces: (HTMLElement | SVGElement)[] = [];
 
     const restoreAll = () => {
       if (quakeTargets.length > 0) {
         gsap.killTweensOf(quakeTargets);
-        gsap.set(quakeTargets, { clearProps: 'transform' });
+        gsap.set(quakeTargets, { clearProps: 'transform,transition,willChange' });
       }
       if (fallPieces.length > 0) {
         gsap.killTweensOf(fallPieces);
-        gsap.set(fallPieces, { clearProps: 'transform,opacity,zIndex' });
+        gsap.set(fallPieces, { clearProps: 'transform,opacity,zIndex,transition,willChange' });
       }
     };
 
@@ -204,72 +280,86 @@ export function WrongEarthquakeOverlay({
       if (header) roots.push(header);
       if (mainShell) roots.push(mainShell);
 
-      // Collect EVERY visible atomic UI element on the page (navbar items, buttons, badges,
-      // titles, text, team cards, 3D gift boxes, options, timers, lifelines, table rows, etc.)
-      fallPieces = collectFallingElements(roots);
-
-      // Snapshot every element's exact resting position BEFORE any shaking transforms apply
+      // Batch ALL DOM geometry reads BEFORE any GSAP transform writes (zero layout thrash)
+      fallPieces = collectFallingElements(roots, vw, vh);
       const snapshots = fallPieces.map((el) => {
         const rect = el.getBoundingClientRect();
-        // Exact vertical distance to land right on the bottom ground edge of the viewport!
-        const floorMargin = 6 + Math.random() * 14;
+        const floorMargin = 6 + rng() * 14;
         const groundDropY = Math.max(0, vh - rect.bottom - floorMargin);
-        // Clamp sideways scatter so elements stay visible piled across the floor
         const maxLeft = -Math.max(0, rect.left - 8);
         const maxRight = Math.max(0, vw - rect.right - 8);
-        const rawScatter = (Math.random() - 0.5) * 90;
+        // Subtle radial scatter away from viewport center on shockwave impact
+        const centerOffset = (rect.left + rect.width / 2 - vw / 2) / Math.max(vw / 2, 1);
+        const rawScatter = centerOffset * 36 + (rng() - 0.5) * 62;
         const shiftX = Math.max(maxLeft, Math.min(maxRight, rawScatter));
-        const rot = (Math.random() > 0.5 ? 1 : -1) * (10 + Math.random() * 34);
-        // Collapse bottom-to-top so lower supports give way first!
+        const rot = (centerOffset >= 0 ? 1 : -1) * (8 + rng() * 26);
         const heightNorm = 1 - Math.min(1, Math.max(0, rect.bottom / Math.max(vh, 1)));
-        const delay = 0.44 + heightNorm * 0.34 + Math.random() * 0.14;
-        // Taller drops take slightly longer under gravity
-        const fallDur = 0.52 + Math.min(0.45, groundDropY / 1400);
+        // Break loose bottom-to-top right after S-wave impact hits at 0.36s
+        const delay = 0.42 + heightNorm * 0.3 + rng() * 0.1;
+        // Realistic gravity timing scaled by drop height (~sqrt(2d/g))
+        const fallDur = Math.max(0.32, Math.min(0.76, Math.sqrt(Math.max(groundDropY, 40) / 1600)));
         return { el, groundDropY, shiftX, rot, delay, fallDur };
       });
+
+      // Lock CSS transitions off while GSAP drives transforms (eliminates CSS-vs-GSAP stutter)
+      if (quakeTargets.length > 0) {
+        gsap.set(quakeTargets, { transition: 'none', willChange: 'transform' });
+      }
+      if (fallPieces.length > 0) {
+        gsap.set(fallPieces, { transition: 'none', willChange: 'transform' });
+      }
 
       masterTl = gsap.timeline({
         onComplete: restoreAll,
       });
 
-      // ACT 1: Intense Seismic Earthquake Shake (0.0s -> 0.72s)
+      // ACT 1 & 2: Organic P-wave onset -> S-wave collision slam (0.36s) -> decaying ground roll
       if (quakeTargets.length > 0) {
-        const shakeSteps = 16;
-        const stepDur = 0.044;
-        for (let i = 0; i < shakeSteps; i++) {
-          const decay = 1 - i / (shakeSteps + 3);
-          const x = (i % 2 === 0 ? 1 : -1) * (12 + Math.random() * 14) * decay;
-          const y = (Math.random() - 0.5) * 20 * decay;
-          const rot = (i % 2 === 0 ? 1 : -1) * (0.65 + Math.random() * 0.9) * decay;
-          masterTl.to(
+        const steps = buildSeismicSteps(rng, {
+          count: 26,
+          peakX: 18,
+          peakY: 14,
+          peakRot: 1.05,
+          peakAtRatio: 0.36,
+        });
+        const stepDur = 0.036;
+        steps.forEach((s, i) => {
+          masterTl!.to(
             quakeTargets,
-            { x, y, rotation: rot, duration: stepDur, ease: 'none' },
+            {
+              x: s.x,
+              y: s.y,
+              rotation: s.rotation,
+              duration: stepDur,
+              ease: 'sine.inOut',
+            },
             i * stepDur,
           );
-        }
+        });
         masterTl.to(
           quakeTargets,
-          { x: 0, y: 0, rotation: 0, duration: 0.14, ease: 'power2.out' },
-          shakeSteps * stepDur,
+          { x: 0, y: 0, rotation: 0, duration: 0.22, ease: 'power3.out' },
+          steps.length * stepDur,
         );
       }
 
-      // ACT 2: Every single element plummets ALL THE WAY TO THE GROUND & bounces (0.44s -> 1.85s)
+      // ACT 3: Gravity collapse to floor + damped double-bounce angular settle
       snapshots.forEach(({ el, groundDropY, shiftX, rot, delay, fallDur }, idx) => {
-        const bounceH = Math.min(48, Math.max(14, groundDropY * 0.11));
+        const bounceH = Math.min(38, Math.max(8, groundDropY * 0.12));
+        const microBounceH = bounceH * 0.32;
 
-        // Slight tilt break-free right before gravity takes over
+        // Brief breakaway lean right before dropping
         masterTl!.to(
           el,
           {
-            rotation: rot * 0.25,
+            rotation: rot * 0.18,
             duration: 0.08,
             ease: 'power1.out',
           },
           Math.max(0, delay - 0.08),
         );
 
-        // Gravity plummet straight down onto the ground
+        // Gravity acceleration straight to the floor
         masterTl!.to(
           el,
           {
@@ -277,35 +367,59 @@ export function WrongEarthquakeOverlay({
             y: groundDropY,
             rotation: rot,
             duration: fallDur,
-            ease: 'power3.in',
+            ease: 'power2.in',
           },
           delay,
         );
 
-        // Impact bounce off the ground floor
+        // Primary bounce + angular settle
+        const t1 = delay + fallDur;
         masterTl!.to(
           el,
           {
             y: Math.max(0, groundDropY - bounceH),
-            rotation: rot * 0.86,
-            duration: 0.14,
+            rotation: rot * 0.88,
+            duration: 0.13,
             ease: 'power2.out',
           },
-          delay + fallDur,
+          t1,
         );
         masterTl!.to(
           el,
           {
             y: groundDropY,
-            rotation: rot * 1.04,
-            duration: 0.16,
+            rotation: rot * 1.03,
+            duration: 0.14,
             ease: 'power2.in',
           },
-          delay + fallDur + 0.14,
+          t1 + 0.13,
         );
 
-        // ACT 3: Fly right back up to exact initial resting spot! (2.60s -> 3.55s)
-        const returnStagger = (idx % 10) * 0.025 + Math.random() * 0.08;
+        // Micro secondary settle rock
+        const t2 = t1 + 0.27;
+        masterTl!.to(
+          el,
+          {
+            y: Math.max(0, groundDropY - microBounceH),
+            rotation: rot * 0.98,
+            duration: 0.08,
+            ease: 'power1.out',
+          },
+          t2,
+        );
+        masterTl!.to(
+          el,
+          {
+            y: groundDropY,
+            rotation: rot,
+            duration: 0.09,
+            ease: 'power1.in',
+          },
+          t2 + 0.08,
+        );
+
+        // ACT 4: Smooth magnetic reassembly back to exact resting coordinates (2.60s -> 3.65s)
+        const returnStagger = (idx % 9) * 0.022 + rng() * 0.06;
         masterTl!.to(
           el,
           {
@@ -313,162 +427,240 @@ export function WrongEarthquakeOverlay({
             y: 0,
             rotation: 0,
             opacity: 1,
-            duration: 0.78,
-            ease: 'back.out(1.35)',
+            duration: 0.68,
+            ease: 'back.out(1.08)',
           },
-          2.6 + returnStagger,
+          2.62 + returnStagger,
         );
       });
+
+      // Stop accepting pointer aftershocks once reassembly begins
+      masterTl.call(() => {
+        isReassembling = true;
+      }, undefined, 2.55);
     };
 
-    // Wait 1 animation frame so any newly swapped view (e.g. gift boxes after wrong answer) is mounted
+    // Wait 1 frame so newly switched views (e.g. gift boxes after wrong submit) finish mounting
     frameId = window.requestAnimationFrame(runQuake);
 
-    // Overlay FX context (cracks, flash, vignette, falling rubble)
+    // Overlay FX context (vignette pulse, cracks, falling debris, floor dust clouds, WRONG slam)
     const ctx = gsap.context(() => {
+      // Initial tension pulse + sharp impact flash right at collision (0.36s)
       gsap.fromTo(
         '[data-quake-flash]',
-        { opacity: 0.65 },
-        { opacity: 0, duration: 0.55, ease: 'power2.out' },
+        { opacity: 0.18 },
+        { opacity: 0, duration: 0.28, ease: 'power1.out' },
+      );
+      gsap.fromTo(
+        '[data-quake-flash]',
+        { opacity: 0.58 },
+        { opacity: 0, duration: 0.55, delay: 0.35, ease: 'power3.out' },
       );
 
+      // Vignette intensifies on impact then fades smoothly during reassembly
+      gsap.fromTo(
+        '[data-quake-vignette]',
+        { opacity: 0.25 },
+        { opacity: 1, duration: 0.35, ease: 'power2.out' },
+      );
+      gsap.to('[data-quake-vignette]', {
+        opacity: 0,
+        duration: 0.9,
+        delay: 2.75,
+        ease: 'power2.in',
+      });
+
+      // Jagged fault-line cracks split outward right on collision
       gsap.utils.toArray<SVGPathElement>('[data-quake-crack]').forEach((path, idx) => {
-        const len = path.getTotalLength?.() || 360;
-        gsap.set(path, { strokeDasharray: len, strokeDashoffset: len, opacity: 0.92 });
+        const len = path.getTotalLength?.() || 380;
+        gsap.set(path, { strokeDasharray: len, strokeDashoffset: len, opacity: 0.94 });
         gsap.to(path, {
           strokeDashoffset: 0,
-          duration: 0.42,
-          delay: idx * 0.08,
-          ease: 'power3.out',
+          duration: 0.36,
+          delay: 0.34 + idx * 0.045,
+          ease: 'power4.out',
         });
         gsap.to(path, {
           opacity: 0,
-          duration: 0.7,
-          delay: 2.75,
+          duration: 0.72,
+          delay: 2.72,
           ease: 'power1.in',
         });
       });
 
+      // Falling debris & ambient dust motes (settle cleanly near bottom edge)
       const pieces = root.querySelectorAll<HTMLElement>('[data-rubble]');
       pieces.forEach((el, idx) => {
         const r = rubble[idx % rubble.length];
         if (!r) return;
+        const startX = r.startXRatio * vw;
         gsap.fromTo(
           el,
-          { x: (r.startX / 100) * vw, y: -vh * 0.56, opacity: r.isDust ? 0.55 : 0.95, rotation: 0 },
           {
-            x: (r.startX / 100) * vw + r.driftX,
-            y: vh * 0.58,
-            opacity: 0,
+            x: startX,
+            y: -vh * 0.56,
+            opacity: r.isDust ? 0.5 : 0.95,
+            rotation: 0,
+            scale: r.isDust ? 0.9 : 1,
+          },
+          {
+            x: startX + r.driftX,
+            y: vh * 0.49,
+            opacity: r.isDust ? 0.14 : 0.85,
             rotation: r.rot,
-            scale: r.isDust ? 2.2 : 0.75,
+            scale: r.isDust ? 1.9 : 0.85,
             duration: r.duration,
             delay: r.delay,
-            ease: 'power1.in',
+            ease: r.isDust ? 'power1.inOut' : 'power2.in',
           },
         );
+        gsap.to(el, {
+          opacity: 0,
+          duration: 0.5,
+          delay: Math.max(2.35, r.delay + r.duration * 0.85),
+          ease: 'power1.out',
+        });
       });
-    }, root);
 
-    // Interactive cursor tilt on WRONG glass medallion + click aftershock!
-    const qRotX = wordRef.current
-      ? gsap.quickTo(wordRef.current, 'rotationX', { duration: 0.35, ease: 'power3.out' })
-      : null;
-    const qRotY = wordRef.current
-      ? gsap.quickTo(wordRef.current, 'rotationY', { duration: 0.35, ease: 'power3.out' })
-      : null;
+      // Floor dust clouds billowing outward as heavy UI elements hit the ground
+      const puffs = root.querySelectorAll<HTMLElement>('[data-floor-puff]');
+      puffs.forEach((el, idx) => {
+        const p = floorPuffs[idx % floorPuffs.length];
+        if (!p) return;
+        gsap.fromTo(
+          el,
+          { x: 0, y: 18, scale: 0.35, opacity: 0 },
+          {
+            x: p.driftX,
+            y: p.riseY,
+            scale: 1.55,
+            opacity: 0.72,
+            duration: 0.55,
+            delay: p.delay,
+            ease: 'power2.out',
+          },
+        );
+        gsap.to(el, {
+          scale: 2.2,
+          y: p.riseY - 22,
+          opacity: 0,
+          duration: 1.15,
+          delay: p.delay + 0.45,
+          ease: 'power1.out',
+        });
+      });
 
-    // Cinematic WRONG word slam: letters fly in from LEFT, RIGHT & TOP and collide at center!
-    const wordCtx = gsap.context(() => {
+      // Kinetic boxless WRONG letters hurtling in from left/right/top & slamming together at 0.36s
       const letters = gsap.utils.toArray<HTMLElement>('[data-wrong-letter]');
       const origins = [
-        { x: -vw * 0.72, y: -24, rotation: -22 }, // W (far left)
-        { x: -vw * 0.56, y: 18, rotation: -12 },  // R (left)
-        { x: 0, y: -vh * 0.62, rotation: 8 },     // O (top meteor slam)
-        { x: vw * 0.56, y: 18, rotation: 12 },    // N (right)
-        { x: vw * 0.72, y: -24, rotation: 22 },   // G (far right)
+        { x: -vw * 0.68, y: -28, rotation: -18 },
+        { x: -vw * 0.5, y: 14, rotation: -10 },
+        { x: 0, y: -vh * 0.58, rotation: 6 },
+        { x: vw * 0.5, y: 14, rotation: 10 },
+        { x: vw * 0.68, y: -28, rotation: 18 },
       ];
 
       letters.forEach((el, idx) => {
         const from = origins[idx] ?? { x: 0, y: -vh * 0.5, rotation: 0 };
         gsap.fromTo(
           el,
-          { x: from.x, y: from.y, rotation: from.rotation, scale: 1.55, opacity: 0 },
+          { x: from.x, y: from.y, rotation: from.rotation, scale: 1.48, opacity: 0 },
           {
             x: 0,
             y: 0,
-            rotation: idx % 2 === 0 ? -3 : 3,
+            rotation: idx % 2 === 0 ? -2 : 2,
             scale: 1,
             opacity: 1,
-            duration: 0.34,
-            delay: 0.04 + (idx === 2 ? 0.05 : 0),
+            duration: 0.32,
+            delay: 0.04 + (idx === 2 ? 0.03 : 0),
             ease: 'power4.in',
           },
         );
-        // Quick recoil squash + settle straight on collision
+        // Tactile collision squash + steady settle straight (no rubbery wobble)
         gsap.to(el, {
           rotation: 0,
-          scale: 1.06,
-          duration: 0.14,
-          delay: 0.4,
+          scaleY: 0.92,
+          scaleX: 1.07,
+          duration: 0.08,
+          delay: 0.36,
           ease: 'power2.out',
         });
         gsap.to(el, {
-          scale: 1,
-          duration: 0.32,
-          delay: 0.54,
-          ease: 'elastic.out(1.2, 0.4)',
+          scaleY: 1,
+          scaleX: 1,
+          duration: 0.24,
+          delay: 0.44,
+          ease: 'power3.out',
         });
-        // Dramatic break & drop exit right before reassembly completes
+        // Enable subtle cursor tilt only after collision settles
+        if (idx === letters.length - 1) {
+          gsap.delayedCall(0.62, () => {
+            tiltReady = true;
+          });
+        }
+        // Clean gravity release & fade right as page reassembles
         gsap.to(el, {
-          y: vh * 0.28,
-          rotation: (idx % 2 === 0 ? -1 : 1) * (16 + idx * 4),
+          y: vh * 0.24,
+          rotation: (idx % 2 === 0 ? -1 : 1) * (12 + idx * 3),
           opacity: 0,
-          scale: 0.82,
-          duration: 0.55,
-          delay: 3.1 + idx * 0.03,
+          scale: 0.86,
+          duration: 0.52,
+          delay: 2.95 + idx * 0.03,
           ease: 'power3.in',
         });
       });
 
-      // Horizontal kinetic slam slash & collision ring exploding right on impact (0.38s)
+      // Horizontal slash & dual expanding shockwave rings at exact collision time (0.36s)
       gsap.fromTo(
         '[data-wrong-slash]',
         { scaleX: 0, opacity: 1 },
-        { scaleX: 1.6, opacity: 0, duration: 0.55, delay: 0.37, ease: 'expo.out' },
+        { scaleX: 1.5, opacity: 0, duration: 0.48, delay: 0.35, ease: 'expo.out' },
       );
       gsap.fromTo(
         '[data-wrong-impact-ring]',
-        { scale: 0.15, opacity: 0.95 },
-        { scale: 3.8, opacity: 0, duration: 0.82, delay: 0.37, ease: 'expo.out' },
+        { scale: 0.2, opacity: 0.92 },
+        { scale: 3.4, opacity: 0, duration: 0.78, delay: 0.35, ease: 'expo.out' },
+      );
+      gsap.fromTo(
+        '[data-wrong-impact-ring-2]',
+        { scale: 0.15, opacity: 0.65 },
+        { scale: 2.4, opacity: 0, duration: 0.68, delay: 0.44, ease: 'expo.out' },
       );
 
-      // Bare floating subtitle & credit loss pop in right below the slammed letters
+      // Subtitle & credit loss
       gsap.fromTo(
         '[data-wrong-meta]',
-        { y: 18, opacity: 0, scale: 0.85 },
-        { y: 0, opacity: 1, scale: 1, duration: 0.35, delay: 0.52, ease: 'back.out(1.8)' },
+        { y: 14, opacity: 0, scale: 0.92 },
+        { y: 0, opacity: 1, scale: 1, duration: 0.32, delay: 0.48, ease: 'power3.out' },
       );
       gsap.to('[data-wrong-meta]', {
-        y: 26,
+        y: 22,
         opacity: 0,
-        duration: 0.4,
-        delay: 3.05,
+        duration: 0.38,
+        delay: 2.9,
         ease: 'power2.in',
       });
     }, root);
 
+    // Subtle 3D tilt engaged only after slam stabilizes
+    const qRotX = wordRef.current
+      ? gsap.quickTo(wordRef.current, 'rotationX', { duration: 0.4, ease: 'power3.out' })
+      : null;
+    const qRotY = wordRef.current
+      ? gsap.quickTo(wordRef.current, 'rotationY', { duration: 0.4, ease: 'power3.out' })
+      : null;
+
     const onMouseMove = (e: MouseEvent) => {
-      if (!qRotX || !qRotY) return;
+      if (!tiltReady || isReassembling || !qRotX || !qRotY) return;
       const nx = (e.clientX / Math.max(vw, 1) - 0.5) * 2;
       const ny = (e.clientY / Math.max(vh, 1) - 0.5) * 2;
-      qRotY(nx * 12);
-      qRotX(-ny * 9);
+      qRotY(nx * 7);
+      qRotX(-ny * 5);
     };
 
     const onPointerDown = (e: PointerEvent) => {
       const layer = aftershockRef.current;
-      if (!layer) return;
+      if (!layer || isReassembling) return;
       playAftershockSfx();
 
       const ring = document.createElement('span');
@@ -476,33 +668,32 @@ export function WrongEarthquakeOverlay({
         position:absolute;
         left:${e.clientX}px;
         top:${e.clientY}px;
-        width:22px;
-        height:22px;
-        border:3px solid rgba(225,29,72,0.85);
+        width:20px;
+        height:20px;
+        border:2.5px solid rgba(225,29,72,0.85);
         border-radius:999px;
         transform:translate(-50%,-50%);
-        box-shadow:0 0 18px rgba(225,29,72,0.55);
         pointer-events:none;
       `;
       layer.appendChild(ring);
       gsap.to(ring, {
-        scale: 5.2,
+        scale: 4.8,
         opacity: 0,
-        duration: 0.62,
+        duration: 0.58,
         ease: 'power2.out',
         onComplete: () => ring.remove(),
       });
 
-      for (let i = 0; i < 10; i++) {
-        const angle = (Math.PI * 2 * i) / 10 + (Math.random() - 0.5) * 0.3;
-        const dist = 48 + Math.random() * 68;
+      for (let i = 0; i < 8; i++) {
+        const angle = (Math.PI * 2 * i) / 8 + (Math.random() - 0.5) * 0.25;
+        const dist = 42 + Math.random() * 58;
         const shard = document.createElement('span');
         shard.style.cssText = `
           position:absolute;
           left:${e.clientX}px;
           top:${e.clientY}px;
-          width:10px;
-          height:10px;
+          width:8px;
+          height:8px;
           background:${RUBBLE_COLORS[i % RUBBLE_COLORS.length]};
           border:1px solid #FFFDF9;
           border-radius:2px;
@@ -512,39 +703,45 @@ export function WrongEarthquakeOverlay({
         layer.appendChild(shard);
         gsap.to(shard, {
           x: Math.cos(angle) * dist,
-          y: Math.sin(angle) * dist + 42,
-          rotation: 220 + Math.random() * 160,
+          y: Math.sin(angle) * dist + 38,
+          rotation: 190 + Math.random() * 140,
           opacity: 0,
           scale: 0.25,
-          duration: 0.7,
+          duration: 0.62,
           ease: 'power2.out',
           onComplete: () => shard.remove(),
         });
       }
 
-      if (wordRef.current) {
-        gsap.fromTo(
-          wordRef.current,
-          { x: -12 },
-          { x: 0, duration: 0.38, ease: 'elastic.out(1.5, 0.25)', overwrite: 'auto' },
-        );
+      if (wordRef.current && tiltReady) {
+        gsap
+          .timeline({ overwrite: 'auto' })
+          .to(wordRef.current, { x: -7, y: 3, duration: 0.04, ease: 'none' })
+          .to(wordRef.current, { x: 6, y: -2, duration: 0.045, ease: 'none' })
+          .to(wordRef.current, { x: -3, y: 1, duration: 0.05, ease: 'none' })
+          .to(wordRef.current, { x: 0, y: 0, duration: 0.14, ease: 'power3.out' });
       }
+    };
+
+    const onVisibilityChange = () => {
+      if (document.hidden) restoreAll();
     };
 
     window.addEventListener('mousemove', onMouseMove, { passive: true });
     window.addEventListener('pointerdown', onPointerDown, { passive: true });
+    document.addEventListener('visibilitychange', onVisibilityChange);
 
     return () => {
       window.cancelAnimationFrame(frameId);
       window.removeEventListener('mousemove', onMouseMove);
       window.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       if (aftershockRef.current) aftershockRef.current.innerHTML = '';
       if (masterTl) masterTl.kill();
       restoreAll();
-      wordCtx.revert();
       ctx.revert();
     };
-  }, [active, seed, rubble, reducedMotion]);
+  }, [active, seed, rubble, floorPuffs, reducedMotion]);
 
   return (
     <AnimatePresence>
@@ -555,37 +752,55 @@ export function WrongEarthquakeOverlay({
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          transition={{ duration: 0.26 }}
+          transition={{ duration: 0.22 }}
           aria-live="assertive"
           className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center overflow-hidden"
-          style={{ perspective: '1000px' }}
+          style={{ perspective: '900px' }}
         >
           {!reducedMotion && (
             <>
               {/* Deep crimson seismic viewport edge vignette */}
               <div
+                data-quake-vignette
                 aria-hidden="true"
-                className="absolute inset-0"
+                className="absolute inset-0 opacity-0"
                 style={{
                   boxShadow:
-                    'inset 0 0 120px 30px rgba(225,29,72,0.48), inset 0 0 220px 40px rgba(15,23,42,0.28)',
+                    'inset 0 0 110px 28px rgba(190,18,60,0.5), inset 0 0 220px 44px rgba(15,23,42,0.34)',
                 }}
               />
 
-              {/* Opening crimson shock flash */}
+              {/* Crisp collision flash */}
               <div
                 data-quake-flash
                 aria-hidden="true"
-                className="absolute inset-0 bg-gradient-to-br from-rose-500/45 via-red-400/25 to-slate-900/35"
+                className="absolute inset-0 opacity-0 bg-gradient-to-br from-rose-500/40 via-red-400/20 to-slate-950/35"
               />
 
-              {/* Ground impact shadow bar along the bottom edge */}
+              {/* Ground impact contact shadow along bottom edge */}
               <div
                 aria-hidden="true"
-                className="absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-slate-950/35 via-rose-950/15 to-transparent"
+                className="absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-slate-950/40 via-rose-950/15 to-transparent"
               />
 
-              {/* Jagged SVG fault-line cracks splitting inward from screen corners */}
+              {/* Billowing floor dust puffs erupting when falling UI lands */}
+              {floorPuffs.map((p) => (
+                <span
+                  key={p.id}
+                  data-floor-puff
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -bottom-6 rounded-full opacity-0 will-change-transform"
+                  style={{
+                    left: `${p.xPct}%`,
+                    width: p.size,
+                    height: p.size * 0.65,
+                    background: `radial-gradient(circle, ${p.color} 0%, transparent 72%)`,
+                    transform: 'translateX(-50%)',
+                  }}
+                />
+              ))}
+
+              {/* Jagged SVG fault-line cracks radiating inward from edges */}
               <svg
                 aria-hidden="true"
                 viewBox="0 0 1440 900"
@@ -594,47 +809,47 @@ export function WrongEarthquakeOverlay({
               >
                 <path
                   data-quake-crack
-                  d="M0 120 L110 170 L175 130 L265 220 L340 205 L430 310"
+                  d="M0 130 L118 175 L182 132 L274 228 L352 204 L468 312 L540 340"
                   fill="none"
                   stroke="#FFFDF9"
-                  strokeWidth="6"
+                  strokeWidth="4.5"
                   strokeLinecap="round"
                   strokeLinejoin="round"
-                  style={{ filter: 'drop-shadow(0 0 8px rgba(225,29,72,0.9))' }}
+                  style={{ filter: 'drop-shadow(0 0 6px rgba(225,29,72,0.88))' }}
                 />
                 <path
                   data-quake-crack
-                  d="M1440 90 L1310 165 L1245 140 L1160 250 L1085 235 L990 340"
+                  d="M1440 95 L1305 168 L1238 142 L1152 252 L1076 234 L968 348 L890 366"
                   fill="none"
                   stroke="#FFFDF9"
-                  strokeWidth="6"
+                  strokeWidth="4.5"
                   strokeLinecap="round"
                   strokeLinejoin="round"
-                  style={{ filter: 'drop-shadow(0 0 8px rgba(225,29,72,0.9))' }}
+                  style={{ filter: 'drop-shadow(0 0 6px rgba(225,29,72,0.88))' }}
                 />
                 <path
                   data-quake-crack
-                  d="M120 900 L195 790 L250 815 L340 690 L420 715"
+                  d="M115 900 L198 784 L256 814 L348 686 L430 718 L512 630"
                   fill="none"
                   stroke="#FFFDF9"
-                  strokeWidth="5"
+                  strokeWidth="4"
                   strokeLinecap="round"
                   strokeLinejoin="round"
-                  style={{ filter: 'drop-shadow(0 0 8px rgba(225,29,72,0.9))' }}
+                  style={{ filter: 'drop-shadow(0 0 6px rgba(225,29,72,0.88))' }}
                 />
                 <path
                   data-quake-crack
-                  d="M1320 900 L1235 780 L1170 805 L1080 680 L1005 700"
+                  d="M1330 900 L1236 776 L1168 806 L1074 676 L998 704 L916 620"
                   fill="none"
                   stroke="#FFFDF9"
-                  strokeWidth="5"
+                  strokeWidth="4"
                   strokeLinecap="round"
                   strokeLinejoin="round"
-                  style={{ filter: 'drop-shadow(0 0 8px rgba(225,29,72,0.9))' }}
+                  style={{ filter: 'drop-shadow(0 0 6px rgba(225,29,72,0.88))' }}
                 />
               </svg>
 
-              {/* Falling paper-cut rubble & dust puffs */}
+              {/* Falling paper-cut debris & floating dust motes */}
               {rubble.map((r) => (
                 <span
                   key={r.id}
@@ -642,11 +857,14 @@ export function WrongEarthquakeOverlay({
                   className="absolute block will-change-transform"
                   style={{
                     width: r.size,
-                    height: r.isDust ? r.size : r.size * 0.85,
+                    height: r.isDust ? r.size : r.shape === 'shard' ? r.size * 1.25 : r.size * 0.8,
                     borderRadius: r.isDust ? '9999px' : '2px',
-                    backgroundColor: r.isDust ? 'rgba(148,163,184,0.65)' : r.color,
-                    border: r.isDust ? 'none' : '1px solid rgba(255,253,249,0.85)',
-                    boxShadow: r.isDust ? 'none' : '0 4px 8px rgba(15,23,42,0.22)',
+                    clipPath:
+                      !r.isDust && r.shape === 'tri'
+                        ? 'polygon(50% 0%, 0% 100%, 100% 100%)'
+                        : undefined,
+                    backgroundColor: r.isDust ? 'rgba(203,213,225,0.62)' : r.color,
+                    border: r.isDust || r.shape === 'tri' ? 'none' : '1px solid rgba(255,253,249,0.75)',
                   }}
                 />
               ))}
@@ -660,23 +878,25 @@ export function WrongEarthquakeOverlay({
           <div
             ref={wordRef}
             className="relative flex flex-col items-center justify-center text-center will-change-transform"
-            style={{ transformStyle: 'preserve-3d' }}
           >
             {!reducedMotion && (
               <>
-                {/* Horizontal impact slash bursting on exact collision */}
                 <span
                   data-wrong-slash
                   aria-hidden="true"
-                  className="pointer-events-none absolute h-[5px] w-[90vw] rounded-full bg-gradient-to-r from-transparent via-white to-transparent opacity-0"
-                  style={{ boxShadow: '0 0 24px 6px rgba(225,29,72,0.85)' }}
+                  className="pointer-events-none absolute h-[4px] w-[88vw] rounded-full bg-gradient-to-r from-transparent via-white to-transparent opacity-0"
+                  style={{ boxShadow: '0 0 22px 5px rgba(225,29,72,0.8)' }}
                 />
-                {/* Expanding shockwave ring behind collided letters */}
                 <span
                   data-wrong-impact-ring
                   aria-hidden="true"
-                  className="pointer-events-none absolute h-44 w-44 rounded-full border-[6px] border-rose-500 opacity-0"
-                  style={{ boxShadow: '0 0 32px rgba(225,29,72,0.65)' }}
+                  className="pointer-events-none absolute h-44 w-44 rounded-full border-[5px] border-rose-500 opacity-0"
+                  style={{ boxShadow: '0 0 28px rgba(225,29,72,0.58)' }}
+                />
+                <span
+                  data-wrong-impact-ring-2
+                  aria-hidden="true"
+                  className="pointer-events-none absolute h-40 w-40 rounded-full border-[3px] border-white/90 opacity-0"
                 />
               </>
             )}
@@ -687,7 +907,7 @@ export function WrongEarthquakeOverlay({
                 className="mb-2 flex items-center gap-1.5 text-rose-700"
                 style={{
                   textShadow:
-                    '0 2px 0 #FFFDF9, 0 -2px 0 #FFFDF9, 2px 0 0 #FFFDF9, -2px 0 0 #FFFDF9, 0 8px 18px rgba(15,23,42,0.35)',
+                    '0 2px 0 #FFFDF9, 0 -2px 0 #FFFDF9, 2px 0 0 #FFFDF9, -2px 0 0 #FFFDF9, 0 6px 14px rgba(15,23,42,0.32)',
                 }}
               >
                 <AlertTriangle className="h-5 w-5" />
@@ -697,7 +917,6 @@ export function WrongEarthquakeOverlay({
               </div>
             )}
 
-            {/* Giant bare paper-cut letters — NO box, NO card, NO background */}
             <h2
               aria-label="WRONG"
               className="flex items-center justify-center gap-1 font-display text-[72px] font-black leading-none tracking-tight sm:gap-2 sm:text-[128px] md:text-[156px]"
@@ -710,8 +929,7 @@ export function WrongEarthquakeOverlay({
                   style={{
                     WebkitTextStroke: '4px #FFFDF9',
                     paintOrder: 'stroke fill',
-                    filter:
-                      'drop-shadow(0 8px 0 rgba(136,19,55,0.92)) drop-shadow(0 20px 30px rgba(15,23,42,0.48))',
+                    filter: 'drop-shadow(0 8px 0 rgba(136,19,55,0.9)) drop-shadow(0 16px 20px rgba(15,23,42,0.38))',
                   }}
                 >
                   {ch}
@@ -725,7 +943,7 @@ export function WrongEarthquakeOverlay({
                 className="mt-3 font-mono text-2xl font-extrabold text-rose-700 sm:text-3xl"
                 style={{
                   textShadow:
-                    '0 2px 0 #FFFDF9, 0 -2px 0 #FFFDF9, 2px 0 0 #FFFDF9, -2px 0 0 #FFFDF9, 0 10px 20px rgba(15,23,42,0.35)',
+                    '0 2px 0 #FFFDF9, 0 -2px 0 #FFFDF9, 2px 0 0 #FFFDF9, -2px 0 0 #FFFDF9, 0 8px 16px rgba(15,23,42,0.32)',
                 }}
               >
                 −{formatCredits(loss)} credits

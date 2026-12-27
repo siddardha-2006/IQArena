@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
+  CheckCircle2,
   Coins,
   FastForward,
   History,
@@ -10,6 +11,8 @@ import {
   Sparkles,
   Timer,
   Wallet,
+  X,
+  XCircle,
   Zap,
 } from 'lucide-react';
 import {
@@ -17,6 +20,8 @@ import {
   STAGE_CONFIG,
   calculateCorrectPayout,
   type ActiveAttemptDTO,
+  type AnswerRevealedDTO,
+  type LifelineType,
   type RoomActiveTurnDTO,
   type TeamQuestionCardDTO,
   type TeamStateDTO,
@@ -32,10 +37,242 @@ import { Badge, Button, Panel } from '../../components/ui/Primitives';
 import { CountdownTimer } from '../../components/ui/CountdownTimer';
 import { GiftBoxTile } from '../../components/ui/GiftBoxTile';
 import { IqArenaLogo } from '../../components/ui/IqArenaLogo';
+import {
+  LifelineAlertPill,
+  type LiveLifelineAlert,
+} from '../../components/ui/LifelineAlertPill';
 import { VictoryCheerOverlay } from '../../components/ui/VictoryCheerOverlay';
 import { WrongEarthquakeOverlay } from '../../components/ui/WrongEarthquakeOverlay';
 
 type TeamTab = 'arena' | 'wallet';
+
+interface TeamAnswerNotice {
+  attemptId: string;
+  teamName: string;
+  isSelf: boolean;
+  outcome: AnswerRevealedDTO['outcome'];
+  correctOption?: string;
+  correctAnswer: string;
+}
+
+function StageLifelinesBar({
+  stageLabel,
+  stageOrder,
+  usedLifelines,
+  stageUsed,
+  answerNotice,
+  onDismissAnswer,
+}: {
+  stageLabel: string;
+  stageOrder: number;
+  usedLifelines: readonly string[];
+  stageUsed: boolean;
+  answerNotice: TeamAnswerNotice | null;
+  onDismissAnswer: () => void;
+}) {
+  const items = [
+    {
+      id: 'FIFTY_FIFTY',
+      label: '50-50',
+      hint: '−50% profit',
+      icon: Percent,
+      iconClass: 'text-arena-purple',
+      iconBg: 'bg-violet-100/90',
+    },
+    {
+      id: 'EXTRA_TIME',
+      label: 'Extra Time',
+      hint: '0–100s',
+      icon: Timer,
+      iconClass: 'text-arena-accent',
+      iconBg: 'bg-orange-100/90',
+    },
+    {
+      id: 'SKIP',
+      label: 'Skip',
+      hint: 'Full refund',
+      icon: FastForward,
+      iconClass: 'text-rose-600',
+      iconBg: 'bg-rose-100/90',
+    },
+  ] as const;
+
+  const remainingTotal = Math.max(0, items.length - usedLifelines.length);
+  const availableThisStage = stageUsed ? 0 : remainingTotal > 0 ? 1 : 0;
+
+  return (
+    <div className="flex flex-col gap-3 lg:sticky lg:top-24 lg:w-[216px] lg:shrink-0">
+      <aside
+        aria-label="Lifelines for current stage"
+        className="glass-panel rounded-2xl p-3"
+      >
+        <div className="mb-2.5 flex items-center justify-between gap-2 border-b border-white/60 pb-2 lg:flex-col lg:items-start lg:gap-1">
+          <div className="flex w-full items-center justify-between gap-2">
+            <span className="text-[11px] font-extrabold uppercase tracking-[0.12em] text-slate-800">
+              Lifelines
+            </span>
+            <span className="rounded-full border border-white/80 bg-white/70 px-2 py-0.5 font-mono text-[10px] font-bold text-slate-700">
+              S{stageOrder} {stageLabel}
+            </span>
+          </div>
+          <span
+            className={cn(
+              'text-[10px] font-bold',
+              remainingTotal === 0
+                ? 'text-rose-700'
+                : stageUsed
+                  ? 'text-amber-800'
+                  : 'text-emerald-700',
+            )}
+          >
+            {remainingTotal === 0
+              ? 'All used'
+              : stageUsed
+                ? `Used this stage • ${remainingTotal} left`
+                : `${availableThisStage} for stage • ${remainingTotal} left`}
+          </span>
+        </div>
+
+        <ul className="grid grid-cols-3 gap-2 lg:grid-cols-1">
+          {items.map((item) => {
+            const isUsed = usedLifelines.includes(item.id);
+            const isStageLocked = !isUsed && stageUsed;
+            const Icon = item.icon;
+            return (
+              <li
+                key={item.id}
+                className={cn(
+                  'flex items-center gap-2 rounded-xl border px-2.5 py-2 transition-colors',
+                  isUsed
+                    ? 'border-slate-300/60 bg-white/30 opacity-60'
+                    : isStageLocked
+                      ? 'border-white/60 bg-white/40 opacity-75'
+                      : 'border-white/90 bg-white/80 shadow-sm',
+                )}
+              >
+                <span
+                  className={cn(
+                    'flex h-7 w-7 shrink-0 items-center justify-center rounded-lg',
+                    isUsed ? 'bg-slate-200/80 text-slate-500' : item.iconBg,
+                  )}
+                >
+                  <Icon className={cn('h-3.5 w-3.5', isUsed ? 'text-slate-500' : item.iconClass)} />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p
+                    className={cn(
+                      'truncate text-xs font-extrabold leading-tight',
+                      isUsed
+                        ? 'text-slate-500 line-through decoration-2 decoration-rose-500/80'
+                        : 'text-slate-900',
+                    )}
+                  >
+                    {item.label}
+                  </p>
+                  <p className="truncate text-[10px] font-semibold leading-tight text-slate-600">
+                    {isUsed ? 'Used' : isStageLocked ? 'Next stage' : item.hint}
+                  </p>
+                </div>
+                {!isUsed && !isStageLocked && (
+                  <span
+                    title="Available in this stage"
+                    className="hidden h-2 w-2 shrink-0 rounded-full bg-emerald-500 lg:block"
+                  />
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      </aside>
+
+      {/* Post-animation Answer Result Card right below Lifelines */}
+      <AnimatePresence>
+        {answerNotice && (() => {
+          const isCorrect = answerNotice.outcome === 'ANSWERED_CORRECT';
+          const isSkipped = answerNotice.outcome === 'SKIPPED';
+          const isExpired = answerNotice.outcome === 'EXPIRED';
+          const verdictText = isCorrect
+            ? answerNotice.isSelf
+              ? 'You submitted Right'
+              : `${answerNotice.teamName} — Right`
+            : isSkipped
+              ? answerNotice.isSelf
+                ? 'You skipped'
+                : `${answerNotice.teamName} — Skipped`
+              : isExpired
+                ? answerNotice.isSelf
+                  ? 'Your time ran out'
+                  : `${answerNotice.teamName} — Time Up`
+                : answerNotice.isSelf
+                  ? 'You submitted Wrong'
+                  : `${answerNotice.teamName} — Wrong`;
+          const answerHeading = answerNotice.correctOption
+            ? `Correct Answer : ${answerNotice.correctOption} : ${answerNotice.correctAnswer}`
+            : `Correct Answer : ${answerNotice.correctAnswer}`;
+
+          return (
+            <motion.div
+              key={answerNotice.attemptId}
+              initial={{ opacity: 0, y: -8, scale: 0.96 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -6, scale: 0.96 }}
+              transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+              data-quake-ignore
+              role="status"
+              aria-live="polite"
+              className={cn(
+                'rounded-2xl border border-t-[3px] p-3 shadow-[0_14px_28px_-12px_rgba(15,23,42,0.28)] backdrop-blur-md',
+                isCorrect
+                  ? 'border-emerald-200/90 border-t-emerald-500 bg-emerald-50/95'
+                  : isSkipped
+                    ? 'border-amber-200/90 border-t-amber-500 bg-amber-50/95'
+                    : 'border-rose-200/90 border-t-rose-500 bg-rose-50/95',
+              )}
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex min-w-0 items-center gap-1.5">
+                  {isCorrect ? (
+                    <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+                  ) : (
+                    <XCircle
+                      className={cn(
+                        'h-4 w-4 shrink-0',
+                        isSkipped ? 'text-amber-600' : 'text-rose-600',
+                      )}
+                    />
+                  )}
+                  <span
+                    className={cn(
+                      'break-words text-[11px] font-extrabold leading-tight',
+                      isCorrect
+                        ? 'text-emerald-900'
+                        : isSkipped
+                          ? 'text-amber-900'
+                          : 'text-rose-900',
+                    )}
+                  >
+                    {verdictText}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={onDismissAnswer}
+                  aria-label="Dismiss correct answer"
+                  className="rounded-md p-0.5 text-slate-500 transition hover:bg-white/70 hover:text-slate-900"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+              <p className="mt-2 border-t border-slate-900/10 pt-2 break-words text-xs font-extrabold leading-snug text-slate-900">
+                {answerHeading}
+              </p>
+            </motion.div>
+          );
+        })()}
+      </AnimatePresence>
+    </div>
+  );
+}
 
 export function TeamDashboard() {
   const user = useAuthStore((s) => s.user);
@@ -59,8 +296,19 @@ export function TeamDashboard() {
   const [extraSeconds, setExtraSeconds] = useState(20);
   const [busy, setBusy] = useState(false);
   const [transactions, setTransactions] = useState<TransactionDTO[]>([]);
-  const [cheerEvent, setCheerEvent] = useState<{ key: string; netGain: number } | null>(null);
-  const [wrongEvent, setWrongEvent] = useState<{ key: string; loss: number } | null>(null);
+  const [cheerEvent, setCheerEvent] = useState<{
+    key: string;
+    netGain: number;
+    subtitle?: string | null;
+  } | null>(null);
+  const [wrongEvent, setWrongEvent] = useState<{
+    key: string;
+    loss: number;
+    subtitle?: string | null;
+  } | null>(null);
+  const [answerNotice, setAnswerNotice] = useState<TeamAnswerNotice | null>(null);
+  const [lifelineAlert, setLifelineAlert] = useState<LiveLifelineAlert | null>(null);
+  const noticeTimersRef = useRef<number[]>([]);
 
   const loadState = useCallback(async (silent = false) => {
     try {
@@ -139,7 +387,95 @@ export function TeamDashboard() {
       }
       loadState();
     };
-    const onLifeline = () => loadState();
+    const onAnswerRevealed = (payload: AnswerRevealedDTO) => {
+      if (!payload.attemptId || !payload.correctAnswer) return;
+      const isSelf = Boolean(user?.teamId && payload.teamId === user.teamId);
+
+      // Play the celebration / earthquake animation for other teams in the room too
+      if (!isSelf) {
+        if (payload.outcome === 'ANSWERED_CORRECT') {
+          setCheerEvent({
+            key: payload.attemptId,
+            netGain: payload.netChange ?? 0,
+            subtitle: payload.teamName,
+          });
+        } else if (payload.outcome === 'ANSWERED_WRONG' || payload.outcome === 'EXPIRED') {
+          setWrongEvent({
+            key: payload.attemptId,
+            loss: Math.abs(payload.netChange ?? 0),
+            subtitle: payload.teamName,
+          });
+        }
+        loadState(true);
+      }
+
+      const reducedMotion =
+        typeof window !== 'undefined' &&
+        window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+      const delayMs =
+        payload.outcome === 'ANSWERED_CORRECT'
+          ? 3650
+          : payload.outcome === 'SKIPPED'
+            ? 0
+            : reducedMotion
+              ? 2450
+              : 4250;
+
+      const showTimer = window.setTimeout(() => {
+        setAnswerNotice({
+          attemptId: payload.attemptId,
+          teamName: payload.teamName,
+          isSelf,
+          outcome: payload.outcome,
+          correctOption: payload.correctOption,
+          correctAnswer: payload.correctAnswer,
+        });
+        const hideTimer = window.setTimeout(() => {
+          setAnswerNotice((prev) => (prev?.attemptId === payload.attemptId ? null : prev));
+        }, 9000);
+        noticeTimersRef.current.push(hideTimer);
+      }, delayMs);
+      noticeTimersRef.current.push(showTimer);
+    };
+    const onLifeline = (payload: {
+      teamId?: string;
+      teamName?: string;
+      attemptId?: string;
+      type?: LifelineType;
+      extraTimeSeconds?: number;
+    }) => {
+      // Only show the intimation banner for OTHER teams' lifelines (answering team sees its own UI update)
+      if (
+        payload.teamId &&
+        payload.attemptId &&
+        payload.type &&
+        payload.teamId !== user?.teamId
+      ) {
+        const current = useGameStore.getState().teamState;
+        const teamName =
+          payload.teamName ||
+          current?.roomActiveAttempt?.teamName ||
+          current?.roomActiveTurn?.teamName ||
+          'Active team';
+        const alertKey = `${payload.attemptId}-${payload.type}`;
+        setLifelineAlert({
+          key: alertKey,
+          attemptId: payload.attemptId,
+          teamId: payload.teamId,
+          teamName,
+          type: payload.type,
+          extraTimeSeconds: payload.extraTimeSeconds,
+        });
+
+        if (payload.type === 'SKIP') {
+          const timer = window.setTimeout(() => {
+            setLifelineAlert((prev) => (prev?.key === alertKey ? null : prev));
+          }, 4500);
+          noticeTimersRef.current.push(timer);
+        }
+      }
+      loadState();
+    };
     const onRoomTurn = (payload: { activeTurn: RoomActiveTurnDTO | null; serverTime?: string }) => {
       syncServerTime(payload.serverTime);
       const current = useGameStore.getState().teamState;
@@ -162,12 +498,15 @@ export function TeamDashboard() {
     socket.on(SOCKET_EVENTS.GAME_STATUS, onGameStatus);
     socket.on(SOCKET_EVENTS.STAGE_CHANGE, onStageChange);
     socket.on(SOCKET_EVENTS.ANSWER_EVALUATED, onEvaluated);
+    socket.on(SOCKET_EVENTS.ANSWER_REVEALED, onAnswerRevealed);
     socket.on(SOCKET_EVENTS.LIFELINE_UPDATED, onLifeline);
     socket.on(SOCKET_EVENTS.ROOM_TURN, onRoomTurn);
     socket.on(SOCKET_EVENTS.SESSION_SUPERSEDED, onSuperseded);
     if (socket.connected) setConnected(true);
 
     return () => {
+      noticeTimersRef.current.forEach((id) => window.clearTimeout(id));
+      noticeTimersRef.current = [];
       socket.off('connect', onConnect);
       socket.off('disconnect', onDisconnect);
       socket.off(SOCKET_EVENTS.SESSION_RECOVERED, onRecovered);
@@ -175,6 +514,7 @@ export function TeamDashboard() {
       socket.off(SOCKET_EVENTS.GAME_STATUS, onGameStatus);
       socket.off(SOCKET_EVENTS.STAGE_CHANGE, onStageChange);
       socket.off(SOCKET_EVENTS.ANSWER_EVALUATED, onEvaluated);
+      socket.off(SOCKET_EVENTS.ANSWER_REVEALED, onAnswerRevealed);
       socket.off(SOCKET_EVENTS.LIFELINE_UPDATED, onLifeline);
       socket.off(SOCKET_EVENTS.ROOM_TURN, onRoomTurn);
       socket.off(SOCKET_EVENTS.SESSION_SUPERSEDED, onSuperseded);
@@ -189,6 +529,7 @@ export function TeamDashboard() {
     pushToast,
     syncServerTime,
     tab,
+    user?.teamId,
   ]);
 
   useEffect(() => {
@@ -657,7 +998,13 @@ export function TeamDashboard() {
                       }
                       onClick={() => handleLifeline('FIFTY_FIFTY')}
                     >
-                      <span className="flex items-center gap-2">
+                      <span
+                        className={cn(
+                          'flex items-center gap-2',
+                          teamState.usedLifelinesInStage.includes('FIFTY_FIFTY') &&
+                            'line-through decoration-2 decoration-rose-500/80 opacity-70',
+                        )}
+                      >
                         <Percent className="h-4 w-4 text-arena-purple" />
                         50-50
                       </span>
@@ -683,7 +1030,13 @@ export function TeamDashboard() {
                       }
                       onClick={() => setExtraTimeOpen((v) => !v)}
                     >
-                      <span className="flex items-center gap-2">
+                      <span
+                        className={cn(
+                          'flex items-center gap-2',
+                          teamState.usedLifelinesInStage.includes('EXTRA_TIME') &&
+                            'line-through decoration-2 decoration-rose-500/80 opacity-70',
+                        )}
+                      >
                         <Timer className="h-4 w-4 text-arena-accent" />
                         Extra Time
                       </span>
@@ -747,7 +1100,13 @@ export function TeamDashboard() {
                       }
                       onClick={() => handleLifeline('SKIP')}
                     >
-                      <span className="flex items-center gap-2">
+                      <span
+                        className={cn(
+                          'flex items-center gap-2',
+                          teamState.usedLifelinesInStage.includes('SKIP') &&
+                            'line-through decoration-2 decoration-rose-500/80 opacity-70',
+                        )}
+                      >
                         <FastForward className="h-4 w-4" />
                         Skip Question
                       </span>
@@ -768,8 +1127,9 @@ export function TeamDashboard() {
             <motion.div
               initial={{ opacity: 0, y: 12 }}
               animate={{ opacity: 1, y: 0 }}
-              className="py-2 sm:py-4 space-y-6"
+              className="flex flex-col gap-5 py-2 sm:py-4 lg:flex-row lg:items-start"
             >
+              <div className="min-w-0 flex-1 space-y-6">
               <div className="flex flex-wrap items-center justify-between gap-4">
                 <div className="flex flex-wrap items-center gap-2">
                   <Badge tone="warning">
@@ -848,10 +1208,30 @@ export function TeamDashboard() {
                   })}
                 </div>
               )}
+
+              <LifelineAlertPill
+                alert={
+                  lifelineAlert &&
+                  lifelineAlert.attemptId === teamState.roomActiveAttempt.attemptId
+                    ? lifelineAlert
+                    : null
+                }
+              />
+              </div>
+
+              <StageLifelinesBar
+                stageLabel={stageCfg.label}
+                stageOrder={stageCfg.order}
+                usedLifelines={teamState.usedLifelinesInStage}
+                stageUsed={Boolean(teamState.lifelineUsedInCurrentStage)}
+                answerNotice={answerNotice}
+                onDismissAnswer={() => setAnswerNotice(null)}
+              />
             </motion.div>
           ) : (
             /* Floating 3D Mystery Gift Box Field — NO outer card wrapper */
-            <section className="space-y-5 pt-1">
+            <div className="flex flex-col gap-5 lg:flex-row lg:items-start">
+            <section className="min-w-0 flex-1 space-y-5 pt-1">
               <div className="flex flex-wrap items-center justify-between gap-3 px-1">
                 <div className="flex flex-wrap items-center gap-2.5">
                   <h2 className="font-display text-xl sm:text-2xl font-extrabold tracking-tight text-[#0F172A]">
@@ -903,6 +1283,12 @@ export function TeamDashboard() {
                 </div>
               </div>
 
+              {lifelineAlert && lifelineAlert.type === 'SKIP' && (
+                <div className="px-1">
+                  <LifelineAlertPill alert={lifelineAlert} />
+                </div>
+              )}
+
               <div className="grid grid-cols-5 gap-x-5 gap-y-8 px-2 py-4 sm:grid-cols-6 sm:gap-x-7 sm:gap-y-10 md:grid-cols-10 md:gap-x-5 md:gap-y-10">
                 {teamState.questions.map((card, idx) => {
                   const isAvailable = card.status === 'AVAILABLE';
@@ -927,6 +1313,16 @@ export function TeamDashboard() {
                 })}
               </div>
             </section>
+
+            <StageLifelinesBar
+              stageLabel={stageCfg.label}
+              stageOrder={stageCfg.order}
+              usedLifelines={teamState.usedLifelinesInStage}
+              stageUsed={Boolean(teamState.lifelineUsedInCurrentStage)}
+              answerNotice={answerNotice}
+              onDismissAnswer={() => setAnswerNotice(null)}
+            />
+            </div>
           )}
         </div>
       )}
@@ -1163,11 +1559,13 @@ export function TeamDashboard() {
       <VictoryCheerOverlay
         triggerKey={cheerEvent?.key ?? null}
         netGain={cheerEvent?.netGain ?? 0}
+        subtitle={cheerEvent?.subtitle ?? null}
       />
       {/* Non-blocking whole-page earthquake animation on wrong/expired answers */}
       <WrongEarthquakeOverlay
         triggerKey={wrongEvent?.key ?? null}
         loss={wrongEvent?.loss ?? 0}
+        subtitle={wrongEvent?.subtitle ?? null}
       />
     </AppShell>
   );
