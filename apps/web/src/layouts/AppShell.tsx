@@ -19,7 +19,6 @@ interface AppShellProps {
   stage?: Stage;
   logoUrl?: string;
   background?: 'default' | 'leaderboard' | 'waiting';
-  alignTop?: boolean;
   headerRight?: ReactNode;
   children: ReactNode;
 }
@@ -30,7 +29,6 @@ export function AppShell({
   stage,
   logoUrl,
   background = 'default',
-  alignTop = false,
   headerRight,
   children,
 }: AppShellProps) {
@@ -47,7 +45,7 @@ export function AppShell({
   return (
     <div
       data-stage={stage}
-      className="relative flex min-h-screen flex-col arena-grid-bg overflow-x-hidden"
+      className="relative min-h-screen arena-grid-bg overflow-x-hidden"
     >
       {background === 'leaderboard' ? (
         <PaperCutLeaderboardBg />
@@ -83,12 +81,9 @@ export function AppShell({
       </svg>
 
       {/* Floating translucent liquid-glass header bar */}
-      <header
-        data-quake-header-root
-        className="sticky top-0 z-30 px-3 pt-2 sm:px-5 [@media(min-height:760px)]:pt-6 [@media(min-height:900px)]:pt-10"
-      >
+      <header data-quake-header-root className="sticky top-0 z-30 px-3 pt-3 sm:px-6">
         <div
-          className="liquid-glass-nav relative mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2.5 rounded-2xl px-3.5 py-2 sm:px-4"
+          className="liquid-glass-nav relative mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 rounded-2xl px-4 py-2.5 sm:px-5"
         >
           {/* Curved top glass meniscus glint */}
           <span
@@ -100,25 +95,25 @@ export function AppShell({
             }}
           />
 
-          <div className="relative z-10 flex items-center gap-2.5">
+          <div className="relative z-10 flex items-center gap-3">
             {logoUrl ? (
               <img
                 src={logoUrl}
                 alt={`${title} logo`}
-                className="h-9 w-9 shrink-0 rounded-xl border border-white/80 bg-slate-900 object-cover shadow-md"
+                className="h-10 w-10 shrink-0 rounded-xl border border-white/80 bg-slate-900 object-cover shadow-md"
               />
             ) : (
-              <IqArenaLogo size={36} className="shrink-0" />
+              <IqArenaLogo size={40} className="shrink-0" />
             )}
             <div>
               <div className="flex items-center gap-2">
-                <span className="font-display text-base font-bold leading-tight tracking-tight text-slate-900 drop-shadow-[0_1px_0_rgba(255,255,255,0.8)]">
+                <span className="font-display text-lg font-bold tracking-tight text-slate-900 drop-shadow-[0_1px_0_rgba(255,255,255,0.8)]">
                   {title}
                 </span>
                 {user && <Badge tone={roleTone}>{user.role}</Badge>}
               </div>
               {subtitle && (
-                <p className="text-[11px] font-medium leading-tight text-slate-700">{subtitle}</p>
+                <p className="text-xs font-medium text-slate-700">{subtitle}</p>
               )}
             </div>
           </div>
@@ -164,14 +159,7 @@ export function AppShell({
         </div>
       </header>
 
-      <main
-        data-quake-shell
-        className={`relative z-10 mx-auto flex w-full max-w-7xl flex-1 flex-col px-3.5 py-3.5 sm:px-5 sm:py-4 ${
-          alignTop ? 'justify-start' : 'justify-center'
-        }`}
-      >
-        {children}
-      </main>
+      <main data-quake-shell className="relative z-10 mx-auto max-w-7xl px-4 py-6 sm:px-6">{children}</main>
     </div>
   );
 }

@@ -64,23 +64,23 @@ function LeaderboardTeamCard({
     .map((w) => w[0]?.toUpperCase() ?? '')
     .join('');
 
-  // Tuned compact dimensions so ALL 4 pyramid rows (10 cards) fit in one 1366x768 Chrome tab:
-  // - #1: 256×106
-  // - #2 & #3: 232×98
-  // - #4–#10: strictly identical 216×92 across rows 3 & 4
+  // Compact exact dimensions so ALL 4 pyramid rows (10 cards) fit on one screen simultaneously:
+  // - #1: 272×126
+  // - #2 & #3: 244×116
+  // - #4–#10: strictly identical 228×108 across rows 3 & 4
   const sizeClass =
     tier === 'first'
-      ? 'w-full sm:w-[256px] h-[106px] px-3 py-2'
+      ? 'w-full sm:w-[272px] h-[126px] px-3.5 py-2.5'
       : tier === 'podium'
-        ? 'w-full sm:w-[232px] h-[98px] px-2.5 py-1.5'
-        : 'w-full sm:w-[216px] h-[92px] px-2.5 py-1.5';
+        ? 'w-full sm:w-[244px] h-[116px] px-3 py-2'
+        : 'w-full sm:w-[228px] h-[108px] px-3 py-2';
 
   const logoSizeClass =
     tier === 'first'
-      ? 'h-9 w-9 text-xs'
+      ? 'h-10 w-10 text-sm'
       : tier === 'podium'
-        ? 'h-8 w-8 text-xs'
-        : 'h-7 w-7 text-[11px]';
+        ? 'h-9 w-9 text-xs'
+        : 'h-8 w-8 text-xs';
 
   return (
     <motion.div
@@ -216,10 +216,10 @@ export function LeaderboardTable({
   const row4 = top10.slice(6, 10); // #7, #8, #9, #10
 
   return (
-    <div className="flex flex-col items-center gap-2">
+    <div className="flex flex-col items-center gap-3">
       {/* Row 1: #1 Apex */}
       {row1.length > 0 && (
-        <div className="flex w-full flex-wrap justify-center gap-2.5">
+        <div className="flex w-full flex-wrap justify-center gap-3">
           {row1.map((row) => (
             <LeaderboardTeamCard
               key={row.teamId}
@@ -234,7 +234,7 @@ export function LeaderboardTable({
 
       {/* Row 2: #2 & #3 */}
       {row2.length > 0 && (
-        <div className="flex w-full flex-wrap justify-center gap-2.5 sm:gap-4">
+        <div className="flex w-full flex-wrap justify-center gap-3 sm:gap-5">
           {row2.map((row) => (
             <LeaderboardTeamCard
               key={row.teamId}
@@ -249,7 +249,7 @@ export function LeaderboardTable({
 
       {/* Row 3: #4, #5, #6 (exact equal size) */}
       {row3.length > 0 && (
-        <div className="flex w-full flex-wrap justify-center gap-2.5">
+        <div className="flex w-full flex-wrap justify-center gap-3">
           {row3.map((row) => (
             <LeaderboardTeamCard
               key={row.teamId}
@@ -264,7 +264,7 @@ export function LeaderboardTable({
 
       {/* Row 4: #7, #8, #9, #10 (exact equal size matching Row 3) */}
       {row4.length > 0 && (
-        <div className="flex w-full flex-wrap justify-center gap-2.5">
+        <div className="flex w-full flex-wrap justify-center gap-3">
           {row4.map((row) => (
             <LeaderboardTeamCard
               key={row.teamId}

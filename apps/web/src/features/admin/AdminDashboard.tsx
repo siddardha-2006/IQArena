@@ -808,7 +808,6 @@ export function AdminDashboard() {
       title="IQ Arena — Admin Command"
       subtitle="Career Development Club • Multi-Room Control Center"
       background={tab === 'leaderboard' ? 'leaderboard' : 'default'}
-      alignTop
       headerRight={
         <div className="flex flex-wrap items-center gap-2">
           <Button
@@ -827,7 +826,7 @@ export function AdminDashboard() {
       }
     >
       {/* Navigation Pills */}
-      <div className="mb-4 flex flex-wrap gap-1.5">
+      <div className="mb-6 flex flex-wrap gap-2">
         {[
           { id: 'overview', label: 'Overview', icon: LayoutDashboard },
           { id: 'rooms', label: 'Rooms & Sessions', icon: Shield },
@@ -850,8 +849,8 @@ export function AdminDashboard() {
       </div>
 
       {tab === 'overview' && overview && (
-        <div className="my-auto w-full space-y-4">
-          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <div className="space-y-6">
+          <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
             <StatCard
               label="Rooms"
               value={overview.stats.totalRooms}
@@ -2006,7 +2005,7 @@ export function AdminDashboard() {
               </div>
             </div>
 
-            <div className="max-h-[440px] space-y-2.5 overflow-y-auto pr-1">
+            <div className="max-h-[540px] space-y-3 overflow-y-auto pr-1">
               {questions.map((q) => {
                 const isSelected = selectedQuestionIds.has(q.id);
                 const isEditing = editingQuestionId === q.id;
@@ -2156,12 +2155,12 @@ export function AdminDashboard() {
       )}
 
       {tab === 'leaderboard' && (
-        <div className="my-auto w-full space-y-2.5">
+        <div className="space-y-3">
           <div className="text-center">
-            <h2 className="font-display text-xl font-extrabold tracking-tight text-slate-900 drop-shadow-[0_2px_0_rgba(255,253,249,0.9)]">
+            <h2 className="font-display text-2xl font-extrabold tracking-tight text-slate-900 drop-shadow-[0_2px_0_rgba(255,253,249,0.9)]">
               Top 10 Leaderboard
             </h2>
-            <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-slate-700">
+            <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-slate-700">
               All Rooms • Coins ↓ • Lifelines ↑ • Wrong ↑
             </p>
           </div>
