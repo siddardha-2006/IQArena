@@ -884,18 +884,24 @@ adminRouter.patch(
   '/questions/:id',
   validateBody(updateQuestionSchema),
   asyncHandler(async (req, res) => {
+    const previous = await QuestionModel.findById(req.params.id).select('stage').lean();
+    if (!previous) throw new AppError(404, 'Question not found');
+
     const q = await QuestionModel.findByIdAndUpdate(
       req.params.id,
       { ...req.body, $inc: { version: 1 } },
       { new: true },
     ).select('+correctAnswer +acceptedAnswers +explanation');
     if (!q) throw new AppError(404, 'Question not found');
+    const stageChanged = previous.stage !== q.stage;
     const isNowPublished = q.isActive && q.isPublished !== false;
     if (isNowPublished) {
-      await RoomQuestionModel.updateMany(
-        { questionId: q._id },
-        { $set: { stage: q.stage } },
-      );
+      if (stageChanged) {
+        const purchasedCount = await QuestionPurchaseModel.countDocuments({ questionId: q._id });
+        if (purchasedCount === 0) {
+          await RoomQuestionModel.deleteMany({ questionId: q._id });
+        }
+      }
       const touchedRooms = await syncPublishedQuestionsToSessions([
         { _id: q._id, stage: q.stage, isActive: q.isActive, isPublished: q.isPublished },
       ]);

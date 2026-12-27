@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   Activity,
   BookOpen,
@@ -12,6 +12,7 @@ import {
   LayoutDashboard,
   ListChecks,
   Pause,
+  Pencil,
   Play,
   Plus,
   RefreshCw,
@@ -170,6 +171,8 @@ export function AdminDashboard() {
   const [publishFilter, setPublishFilter] = useState<string>('');
   const [deleteStageTarget, setDeleteStageTarget] = useState<Stage | ''>('');
   const [selectedQuestionIds, setSelectedQuestionIds] = useState<Set<string>>(new Set());
+  const [editingQuestionId, setEditingQuestionId] = useState<string | null>(null);
+  const questionFormRef = useRef<HTMLDivElement>(null);
 
   const loadAll = useCallback(async (silent = false) => {
     try {
@@ -480,6 +483,9 @@ export function AdminDashboard() {
     setBusy(true);
     try {
       await apiFetch(`/admin/questions/${q.id}`, { method: 'DELETE' });
+      if (editingQuestionId === q.id) {
+        resetQuestionForm();
+      }
       setSelectedQuestionIds((prev) => {
         const next = new Set(prev);
         next.delete(q.id);
@@ -657,7 +663,49 @@ export function AdminDashboard() {
     }
   };
 
-  const handleCreateQuestion = async (e: FormEvent) => {
+  const resetQuestionForm = () => {
+    setEditingQuestionId(null);
+    setQText('');
+    setQImageUrl('');
+    setQAudioUrl('');
+    setQAudioName('');
+    setQOptions(['', '', '', '']);
+    setQCorrectIdx(0);
+    setQBlankAnswer('');
+    setQDuration('');
+  };
+
+  const startEditQuestion = (q: AdminQuestionRow) => {
+    const isFourOption = q.type === 'MCQ' || q.type === 'AUDIO_BASED' || q.type === 'IMAGE_BASED';
+    const paddedOptions: [string, string, string, string] = [
+      q.options[0] ?? '',
+      q.options[1] ?? '',
+      q.options[2] ?? '',
+      q.options[3] ?? '',
+    ];
+    const matchedIdx = isFourOption
+      ? paddedOptions.findIndex(
+          (opt) => opt.trim().toLowerCase() === q.correctAnswer.trim().toLowerCase(),
+        )
+      : 0;
+
+    setEditingQuestionId(q.id);
+    setQStage(q.stage);
+    setQType(q.type);
+    setQMediaMode(q.mediaMode ?? 'TEXT');
+    setQText(q.text);
+    setQImageUrl(q.imageUrl ?? '');
+    setQAudioUrl(q.audioUrl ?? '');
+    setQAudioName(q.audioUrl ? q.audioUrl.split('/').pop() ?? '' : '');
+    setQOptions(paddedOptions);
+    setQCorrectIdx(matchedIdx >= 0 ? matchedIdx : 0);
+    setQBlankAnswer(q.type === 'FILL_IN_BLANK' ? q.correctAnswer : '');
+    setQDuration(q.durationSeconds ? String(q.durationSeconds) : '');
+    setQIsPublished(q.isPublished !== false);
+    questionFormRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
+  const handleSaveQuestion = async (e: FormEvent) => {
     e.preventDefault();
     if (!qStage) {
       pushToast('warning', 'Please allocate this question to a stage first.');
@@ -695,34 +743,47 @@ export function AdminDashboard() {
 
     setBusy(true);
     try {
-      await apiFetch('/admin/questions', {
-        method: 'POST',
-        body: JSON.stringify({
-          stage: qStage,
-          type: qType,
-          mediaMode: qType === 'FILL_IN_BLANK' ? qMediaMode : undefined,
-          text: qText.trim(),
-          imageUrl: needsImage ? qImageUrl.trim() : undefined,
-          audioUrl: needsAudio ? qAudioUrl.trim() : undefined,
-          options: isFourOption ? trimmedOpts : [],
-          correctAnswer,
-          purchaseAmount: STAGE_CONFIG[qStage].defaultPurchaseAmount,
-          durationSeconds: qDuration.trim() ? Number(qDuration) : undefined,
-          isPublished: qIsPublished,
-        }),
-      });
-      setQText('');
-      setQImageUrl('');
-      setQAudioUrl('');
-      setQAudioName('');
-      setQOptions(['', '', '', '']);
-      setQCorrectIdx(0);
-      setQBlankAnswer('');
-      setQDuration('');
-      pushToast(
-        'success',
-        `${QUESTION_TYPE_LABELS[qType]} added to ${STAGE_CONFIG[qStage].label} (${qIsPublished ? 'Published' : 'Draft — Unpublished'})`,
-      );
+      if (editingQuestionId) {
+        await apiFetch(`/admin/questions/${editingQuestionId}`, {
+          method: 'PATCH',
+          body: JSON.stringify({
+            stage: qStage,
+            type: qType,
+            mediaMode: qType === 'FILL_IN_BLANK' ? qMediaMode : undefined,
+            text: qText.trim(),
+            imageUrl: needsImage ? qImageUrl.trim() : '',
+            audioUrl: needsAudio ? qAudioUrl.trim() : '',
+            options: isFourOption ? trimmedOpts : [],
+            correctAnswer,
+            durationSeconds: qDuration.trim() ? Number(qDuration) : null,
+            isPublished: qIsPublished,
+          }),
+        });
+        resetQuestionForm();
+        pushToast('success', 'Question updated');
+      } else {
+        await apiFetch('/admin/questions', {
+          method: 'POST',
+          body: JSON.stringify({
+            stage: qStage,
+            type: qType,
+            mediaMode: qType === 'FILL_IN_BLANK' ? qMediaMode : undefined,
+            text: qText.trim(),
+            imageUrl: needsImage ? qImageUrl.trim() : undefined,
+            audioUrl: needsAudio ? qAudioUrl.trim() : undefined,
+            options: isFourOption ? trimmedOpts : [],
+            correctAnswer,
+            purchaseAmount: STAGE_CONFIG[qStage].defaultPurchaseAmount,
+            durationSeconds: qDuration.trim() ? Number(qDuration) : undefined,
+            isPublished: qIsPublished,
+          }),
+        });
+        resetQuestionForm();
+        pushToast(
+          'success',
+          `${QUESTION_TYPE_LABELS[qType]} added to ${STAGE_CONFIG[qStage].label} (${qIsPublished ? 'Published' : 'Draft — Unpublished'})`,
+        );
+      }
       await loadQuestions();
       await loadAll();
     } catch (err) {
@@ -1388,11 +1449,16 @@ export function AdminDashboard() {
 
       {tab === 'questions' && (
         <div className="space-y-6">
+          <div ref={questionFormRef} className="scroll-mt-24">
           <Panel
-            title="Add Question"
-            subtitle="Step 1: Allocate to a stage • Step 2: Pick one of the 4 question types"
+            title={editingQuestionId ? 'Edit Question' : 'Add Question'}
+            subtitle={
+              editingQuestionId
+                ? 'Update the fields below and click Save Changes'
+                : 'Step 1: Allocate to a stage • Step 2: Pick one of the 4 question types'
+            }
           >
-            <form onSubmit={handleCreateQuestion} className="space-y-5">
+            <form onSubmit={handleSaveQuestion} className="space-y-5">
               {/* STEP 1: Required Stage Allocation */}
               <div>
                 <p className="mb-2 text-xs font-bold uppercase tracking-[0.14em] text-slate-700">
@@ -1696,15 +1762,38 @@ export function AdminDashboard() {
                     {qIsPublished ? 'Publish to team pages now' : 'Save as Unpublished (Draft)'}
                   </span>
                 </label>
-                <Button type="submit" size="lg" disabled={busy || uploadingAudio || !qStage}>
-                  <Plus className="h-4 w-4" />
-                  {qStage
-                    ? `Add to ${STAGE_CONFIG[qStage].label}`
-                    : 'Select Stage to Add'}
-                </Button>
+                <div className="flex flex-wrap items-center gap-2">
+                  {editingQuestionId && (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="lg"
+                      disabled={busy}
+                      onClick={resetQuestionForm}
+                    >
+                      Cancel
+                    </Button>
+                  )}
+                  <Button type="submit" size="lg" disabled={busy || uploadingAudio || !qStage}>
+                    {editingQuestionId ? (
+                      <>
+                        <CheckCircle2 className="h-4 w-4" />
+                        Save Changes
+                      </>
+                    ) : (
+                      <>
+                        <Plus className="h-4 w-4" />
+                        {qStage
+                          ? `Add to ${STAGE_CONFIG[qStage].label}`
+                          : 'Select Stage to Add'}
+                      </>
+                    )}
+                  </Button>
+                </div>
               </div>
             </form>
           </Panel>
+          </div>
 
           <Panel
             title={`Question Bank (${questions.length} shown)`}
@@ -1872,13 +1961,16 @@ export function AdminDashboard() {
             <div className="max-h-[540px] space-y-3 overflow-y-auto pr-1">
               {questions.map((q) => {
                 const isSelected = selectedQuestionIds.has(q.id);
+                const isEditing = editingQuestionId === q.id;
                 return (
                 <div
                   key={q.id}
                   className={`rounded-2xl border p-4 text-sm backdrop-blur-sm shadow-sm transition ${
                     isSelected
                       ? 'border-rose-400 bg-rose-50/75 ring-1 ring-rose-300'
-                      : 'border-white/80 bg-white/60'
+                      : isEditing
+                        ? 'border-arena-primary bg-blue-50/75 ring-1 ring-arena-primary/40'
+                        : 'border-white/80 bg-white/60'
                   }`}
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1918,6 +2010,17 @@ export function AdminDashboard() {
                       )}
                     </div>
                     <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => startEditQuestion(q)}
+                        title="Edit question"
+                        aria-label="Edit question"
+                        className="inline-flex items-center gap-1 rounded-xl border border-blue-200/90 bg-blue-50/80 px-2.5 py-1 text-xs font-bold text-blue-800 transition hover:border-arena-primary hover:bg-arena-primary hover:text-white disabled:opacity-50"
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                        Edit
+                      </button>
                       <button
                         type="button"
                         disabled={busy}

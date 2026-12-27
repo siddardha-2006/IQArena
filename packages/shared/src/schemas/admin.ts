@@ -193,7 +193,9 @@ export const createQuestionSchema = baseQuestionSchema.superRefine((val, ctx) =>
   }
 });
 
-export const updateQuestionSchema = baseQuestionSchema.partial();
+export const updateQuestionSchema = baseQuestionSchema.partial().extend({
+  durationSeconds: z.number().int().min(5).max(600).nullable().optional(),
+});
 
 export const bulkQuestionsSchema = z.object({
   questions: z.array(createQuestionSchema).min(1).max(200),
