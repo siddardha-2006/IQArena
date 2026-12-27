@@ -55,6 +55,7 @@ interface HandlerAnswerCard {
   teamId: string;
   attemptId: string;
   outcome: AnswerRevealedDTO['outcome'];
+  submittedAnswer?: string;
   correctOption?: string;
   correctAnswer: string;
 }
@@ -127,6 +128,11 @@ function TeamAnswerPopover({
               <X className="h-3 w-3" />
             </button>
           </div>
+          {card.submittedAnswer && (
+            <p className="mt-1 break-words text-[11px] font-semibold leading-snug text-slate-700">
+              Submitted: <span className="font-bold text-slate-900">{card.submittedAnswer}</span>
+            </p>
+          )}
           <p className="mt-1 break-words text-xs font-extrabold leading-snug text-slate-900">
             {answerHeading}
           </p>
@@ -520,6 +526,7 @@ export function HandlerDashboard() {
           teamId: payload.teamId,
           attemptId: payload.attemptId,
           outcome: payload.outcome,
+          submittedAnswer: payload.submittedAnswer,
           correctOption: payload.correctOption,
           correctAnswer: payload.correctAnswer,
         });
@@ -887,13 +894,14 @@ export function HandlerDashboard() {
               </div>
             ) : (
               <div className="overflow-x-auto">
-                <table className="w-full min-w-[600px] text-left text-sm">
+                <table className="w-full min-w-[720px] text-left text-sm">
                   <thead>
                     <tr className="border-b border-white/65 text-xs font-bold uppercase tracking-[0.12em] text-slate-700">
                       <th className="py-3 pr-3">Team</th>
                       <th className="py-3 pr-3">Stage</th>
                       <th className="py-3 pr-3">Stake</th>
-                      <th className="py-3 pr-3">Answer</th>
+                      <th className="py-3 pr-3">Submitted Answer</th>
+                      <th className="py-3 pr-3">Correct Answer</th>
                       <th className="py-3 pr-3">Status</th>
                       <th className="py-3 text-right">Net Change</th>
                     </tr>
@@ -908,8 +916,15 @@ export function HandlerDashboard() {
                         <td className="py-3 pr-3 font-mono text-arena-accent">
                           {formatCredits(a.purchaseAmount)}
                         </td>
-                        <td className="py-3 pr-3 max-w-[200px] truncate text-xs text-arena-muted">
+                        <td className="py-3 pr-3 max-w-[180px] truncate text-xs text-slate-700">
                           {a.submittedAnswer || '—'}
+                        </td>
+                        <td className="py-3 pr-3 max-w-[200px] truncate text-xs font-bold text-emerald-800">
+                          {a.correctAnswer
+                            ? a.correctOption
+                              ? `${a.correctOption} : ${a.correctAnswer}`
+                              : a.correctAnswer
+                            : '—'}
                         </td>
                         <td className="py-3 pr-3">
                           <Badge

@@ -436,17 +436,42 @@ export async function getHandlerRoomState(
         .lean()
     : [];
 
+  const isSettledStatus = (status: string) =>
+    status === 'ANSWERED_CORRECT' ||
+    status === 'ANSWERED_WRONG' ||
+    status === 'SKIPPED' ||
+    status === 'EXPIRED';
+
   const questionIds = Array.from(new Set(allAttempts.map((a) => a.questionId.toString())));
-  const questions = questionIds.length
-    ? await QuestionModel.find({ _id: { $in: questionIds } })
-        .select(
-          includeAnswerKey
-            ? '+correctAnswer text type mediaMode imageUrl audioUrl stage options'
-            : 'text type mediaMode imageUrl audioUrl stage options',
-        )
-        .lean()
-    : [];
-  const questionMap = new Map(questions.map((q) => [q._id.toString(), q]));
+  const settledQuestionIds = includeAnswerKey
+    ? questionIds
+    : Array.from(
+        new Set(
+          allAttempts
+            .filter((a) => isSettledStatus(a.status))
+            .map((a) => a.questionId.toString()),
+        ),
+      );
+  const unsettledQuestionIds = includeAnswerKey
+    ? []
+    : questionIds.filter((id) => !settledQuestionIds.includes(id));
+
+  // Strictly project out correctAnswer for ACTIVE / PENDING_REVIEW questions on Handler views
+  const [settledQuestions, unsettledQuestions] = await Promise.all([
+    settledQuestionIds.length
+      ? QuestionModel.find({ _id: { $in: settledQuestionIds } })
+          .select('+correctAnswer text type mediaMode imageUrl audioUrl stage options')
+          .lean()
+      : [],
+    unsettledQuestionIds.length
+      ? QuestionModel.find({ _id: { $in: unsettledQuestionIds } })
+          .select('text type mediaMode imageUrl audioUrl stage options')
+          .lean()
+      : [],
+  ]);
+  const questionMap = new Map(
+    [...settledQuestions, ...unsettledQuestions].map((q) => [q._id.toString(), q]),
+  );
 
   const mapAttempt = (att: (typeof allAttempts)[number]): HandlerAttemptDTO => {
     const q = questionMap.get(att.questionId.toString());
@@ -456,6 +481,8 @@ export async function getHandlerRoomState(
       usedFiftyFifty: att.lifelinesUsed.includes('FIFTY_FIFTY'),
       extraTimeSeconds: att.extraTimeSeconds,
     });
+    const revealAnswer = includeAnswerKey || isSettledStatus(att.status);
+    const correctAnswer = revealAnswer ? q?.correctAnswer : undefined;
     return {
       id: att._id.toString(),
       teamId: att.teamId.toString(),
@@ -478,8 +505,10 @@ export async function getHandlerRoomState(
       lifelinesUsed: att.lifelinesUsed,
       potentialReturn: payout.potentialReturn,
       submittedAnswer: att.answer ?? undefined,
-      // Answer key is strictly Super Admin only — never sent to Event Handlers
-      correctAnswer: includeAnswerKey ? q?.correctAnswer : undefined,
+      // Answer key is exposed to Event Handlers ONLY after an attempt is settled
+      correctOption:
+        correctAnswer && q?.options ? getCorrectOptionLetter(q.options, correctAnswer) : undefined,
+      correctAnswer,
       returnAmount: att.returnAmount,
       netChange: att.netChange,
       settledAt: att.settledAt?.toISOString(),

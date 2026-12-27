@@ -229,6 +229,7 @@ export interface HandlerAttemptDTO {
   lifelinesUsed: LifelineType[];
   potentialReturn: number;
   submittedAnswer?: string;
+  correctOption?: string;
   correctAnswer?: string;
   returnAmount?: number;
   netChange?: number;
