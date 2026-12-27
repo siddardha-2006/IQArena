@@ -64,23 +64,23 @@ function LeaderboardTeamCard({
     .map((w) => w[0]?.toUpperCase() ?? '')
     .join('');
 
-  // Compact exact dimensions so ALL 4 pyramid rows (10 cards) fit on one screen simultaneously:
-  // - #1: 272×126
-  // - #2 & #3: 244×116
-  // - #4–#10: strictly identical 228×108 across rows 3 & 4
+  // Compact exact dimensions so ALL 4 pyramid rows (10 cards) fit comfortably on one screen:
+  // - #1: 238×108
+  // - #2 & #3: 216×100
+  // - #4–#10: strictly identical 200×94 across rows 3 & 4
   const sizeClass =
     tier === 'first'
-      ? 'w-full sm:w-[272px] h-[126px] px-3.5 py-2.5'
+      ? 'w-full sm:w-[238px] h-[108px] px-3 py-2'
       : tier === 'podium'
-        ? 'w-full sm:w-[244px] h-[116px] px-3 py-2'
-        : 'w-full sm:w-[228px] h-[108px] px-3 py-2';
+        ? 'w-full sm:w-[216px] h-[100px] px-2.5 py-1.5'
+        : 'w-full sm:w-[200px] h-[94px] px-2.5 py-1.5';
 
   const logoSizeClass =
     tier === 'first'
-      ? 'h-10 w-10 text-sm'
+      ? 'h-9 w-9 text-xs'
       : tier === 'podium'
-        ? 'h-9 w-9 text-xs'
-        : 'h-8 w-8 text-xs';
+        ? 'h-8 w-8 text-xs'
+        : 'h-7 w-7 text-[11px]';
 
   return (
     <motion.div
@@ -132,7 +132,7 @@ function LeaderboardTeamCard({
       </div>
 
       {/* CENTER: Team Logo + Team Name + Coins */}
-      <div className="relative z-10 flex min-w-0 items-center gap-2.5">
+      <div className="relative z-10 flex min-w-0 items-center gap-2">
         {row.teamLogoUrl ? (
           <img
             src={row.teamLogoUrl}
@@ -158,14 +158,14 @@ function LeaderboardTeamCard({
           <h3
             className={cn(
               'truncate font-display font-extrabold leading-tight tracking-tight text-slate-900',
-              tier === 'first' ? 'text-base' : tier === 'podium' ? 'text-[15px]' : 'text-sm',
+              tier === 'first' ? 'text-[15px]' : tier === 'podium' ? 'text-sm' : 'text-[13px]',
             )}
           >
             {row.teamName}
           </h3>
           <div className={cn('mt-0.5 flex items-center gap-1 font-mono font-extrabold leading-none', st.coinText)}>
-            <Coins className="h-3.5 w-3.5 shrink-0 text-amber-500" />
-            <span className={cn('truncate', tier === 'first' ? 'text-lg' : tier === 'podium' ? 'text-base' : 'text-[15px]')}>
+            <Coins className="h-3 w-3 shrink-0 text-amber-500" />
+            <span className={cn('truncate', tier === 'first' ? 'text-base' : tier === 'podium' ? 'text-[15px]' : 'text-sm')}>
               {formatCredits(row.balance)}
             </span>
           </div>
@@ -173,19 +173,19 @@ function LeaderboardTeamCard({
       </div>
 
       {/* BOTTOM: Left = Lifelines Used | Right = Wrong Answers */}
-      <div className="relative z-10 flex items-center justify-between gap-1.5 border-t border-slate-900/10 pt-1.5">
-        <span className="inline-flex items-center gap-1 rounded-full border border-white/80 bg-white/65 px-2 py-0.5 text-[10px] font-bold leading-none text-slate-800 shadow-sm">
+      <div className="relative z-10 flex items-center justify-between gap-1 border-t border-slate-900/10 pt-1">
+        <span className="inline-flex items-center gap-1 rounded-full border border-white/80 bg-white/65 px-1.5 py-0.5 text-[9px] font-bold leading-none text-slate-800 shadow-sm">
           <Zap className="h-2.5 w-2.5 shrink-0 text-amber-600" />
           <span className="font-mono font-extrabold">{row.lifelinesUsed ?? 0}</span>
-          <span className="text-[9px] font-semibold uppercase tracking-wide text-slate-600">
+          <span className="text-[8px] font-semibold uppercase tracking-wide text-slate-600">
             Lifelines
           </span>
         </span>
 
-        <span className="inline-flex items-center gap-1 rounded-full border border-rose-200/90 bg-rose-50/85 px-2 py-0.5 text-[10px] font-bold leading-none text-rose-800 shadow-sm">
+        <span className="inline-flex items-center gap-1 rounded-full border border-rose-200/90 bg-rose-50/85 px-1.5 py-0.5 text-[9px] font-bold leading-none text-rose-800 shadow-sm">
           <XCircle className="h-2.5 w-2.5 shrink-0 text-rose-600" />
           <span className="font-mono font-extrabold">{row.wrong}</span>
-          <span className="text-[9px] font-semibold uppercase tracking-wide text-rose-700">
+          <span className="text-[8px] font-semibold uppercase tracking-wide text-rose-700">
             Wrong
           </span>
         </span>
@@ -216,10 +216,10 @@ export function LeaderboardTable({
   const row4 = top10.slice(6, 10); // #7, #8, #9, #10
 
   return (
-    <div className="flex flex-col items-center gap-3">
+    <div className="flex flex-col items-center gap-2">
       {/* Row 1: #1 Apex */}
       {row1.length > 0 && (
-        <div className="flex w-full flex-wrap justify-center gap-3">
+        <div className="flex w-full flex-wrap justify-center gap-2.5">
           {row1.map((row) => (
             <LeaderboardTeamCard
               key={row.teamId}
@@ -234,7 +234,7 @@ export function LeaderboardTable({
 
       {/* Row 2: #2 & #3 */}
       {row2.length > 0 && (
-        <div className="flex w-full flex-wrap justify-center gap-3 sm:gap-5">
+        <div className="flex w-full flex-wrap justify-center gap-2.5 sm:gap-3.5">
           {row2.map((row) => (
             <LeaderboardTeamCard
               key={row.teamId}
@@ -249,7 +249,7 @@ export function LeaderboardTable({
 
       {/* Row 3: #4, #5, #6 (exact equal size) */}
       {row3.length > 0 && (
-        <div className="flex w-full flex-wrap justify-center gap-3">
+        <div className="flex w-full flex-wrap justify-center gap-2.5">
           {row3.map((row) => (
             <LeaderboardTeamCard
               key={row.teamId}
@@ -264,7 +264,7 @@ export function LeaderboardTable({
 
       {/* Row 4: #7, #8, #9, #10 (exact equal size matching Row 3) */}
       {row4.length > 0 && (
-        <div className="flex w-full flex-wrap justify-center gap-3">
+        <div className="flex w-full flex-wrap justify-center gap-2.5">
           {row4.map((row) => (
             <LeaderboardTeamCard
               key={row.teamId}
